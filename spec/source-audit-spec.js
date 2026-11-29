@@ -369,8 +369,8 @@ describe("native image pixels and ownership", () => {
     );
     holdEncodes();
     const saving = original.save();
-    expect(copy.view.isSaving).toBe(true);
     await wait(() => pending.length === 1);
+    expect(copy.view.isSaving).toBe(true);
     original.destroy();
     release(0);
     expect(await saving).toBe(true);
