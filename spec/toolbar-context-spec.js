@@ -146,6 +146,44 @@ describe("image toolbar context events", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("uses platform copy and history shortcuts on the image and leaves input editing native", async () => {
+    const view = item.view;
+    const modifier = process.platform === "darwin" ? "cmd" : "ctrl";
+    await view.invertColors();
+    await view.invertColors();
+    await view.undo();
+
+    const copy = spyOn(view, "copySelectionToClipboard");
+    const undo = spyOn(view, "undo");
+    const redo = spyOn(view, "redo");
+    const key = (value, target, modifiers) => {
+      const event = lumine.keymaps.constructor.buildKeydownEvent(value, { target, ...modifiers });
+      lumine.keymaps.handleKeyboardEvent(event);
+      return event;
+    };
+
+    for (const letter of ["c", "z", "y"]) {
+      expect(key(letter, view.element).defaultPrevented).toBe(false);
+    }
+    expect(copy).not.toHaveBeenCalled();
+    expect(undo).not.toHaveBeenCalled();
+    expect(redo).not.toHaveBeenCalled();
+
+    for (const [letter, shift] of [
+      ["c", false],
+      ["z", false],
+      ["z", true],
+      ["y", false],
+    ]) {
+      const modifiers = { [modifier]: true, shift };
+      expect(key(letter, view.element, modifiers).defaultPrevented).toBe(true);
+      expect(key(letter, view.refs.zoomInput, modifiers).defaultPrevented).toBe(false);
+    }
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(redo).toHaveBeenCalledTimes(2);
+  });
+
   it("selects the zoom percentage on left-click and commits typed percentages with Enter", async () => {
     const view = item.view;
     const { zoomToFitButton: field, zoomInput: input } = view.refs;
