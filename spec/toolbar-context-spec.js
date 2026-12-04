@@ -261,7 +261,7 @@ describe("image toolbar context events", () => {
   it("leaves each adaptive mode at the exact zoom and position with an untouched percentage", async () => {
     const view = item.view;
     const { zoomToFitButton: field, zoomInput: input } = view.refs;
-    view.resizeImage(1001, 901);
+    await view.resizeImage(1001, 901);
     await imageReady(1001, 901);
     for (const mode of ["auto", "fit-image", "fit-width"]) {
       lumine.commands.dispatch(view.element, "image-editor:set-zoom", { mode });
