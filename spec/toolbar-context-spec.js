@@ -126,6 +126,7 @@ describe("image toolbar context events", () => {
         .templateForElement(view.refs.imageContainer)
         .map((row) => row.command);
       expect(commands).toContain("image-editor:copy-selection");
+      expect(commands).toContain("image-editor:reload");
       expect(commands).toContain("pane:close");
     } finally {
       view.element.removeEventListener("contextmenu", imageMenu);
@@ -162,7 +163,7 @@ describe("image toolbar context events", () => {
       return event;
     };
 
-    for (const letter of ["c", "z", "y"]) {
+    for (const letter of ["c", "z", "y", "r"]) {
       expect(key(letter, view.element).defaultPrevented).toBe(false);
     }
     expect(copy).not.toHaveBeenCalled();
@@ -200,7 +201,7 @@ describe("image toolbar context events", () => {
     expect(input.selectionEnd).toBe(input.value.length);
     expect(view.zoom).toBe(1.23456);
 
-    for (const key of ["0", "a", "left", "c", "shift-q"]) {
+    for (const key of ["0", "numpad0", "a", "left", "c", "shift-q"]) {
       const event = lumine.keymaps.constructor.buildKeydownEvent(key, { target: input });
       lumine.keymaps.handleKeyboardEvent(event);
       expect(event.defaultPrevented).toBe(false);
@@ -684,18 +685,44 @@ describe("image toolbar context events", () => {
     expect(getComputedStyle(button).backgroundColor).toBe(manual);
     expect(button.classList.contains("selected")).toBe(false);
     view.zoomToCenterPoint(1.25);
-    key(`${process.platform === "darwin" ? "cmd" : "ctrl"}-0`);
+    key("numpad0");
     expect(view.zoom).toBe(1);
     expect(view.zoomMode).toBeNull();
   });
 
-  it("zooms naturally with plain controls and steps presets with modifier keys", async () => {
+  it("routes modifier zoom shortcuts to Lumine's window while the image or its input has focus", () => {
+    const view = item.view;
+    const modifier = process.platform === "darwin" ? "cmd" : "ctrl";
+    const ownerWindow = lumine.workspace.getWindowForElement(view.element);
+    const zoomIn = spyOn(ownerWindow, "zoomIn");
+    const zoomOut = spyOn(ownerWindow, "zoomOut");
+    const resetZoom = spyOn(ownerWindow, "resetZoom");
+    view.zoomToCenterPoint(1.25);
+
+    for (const target of [view.element, view.refs.zoomInput]) {
+      for (const value of ["+", "=", "-", "_", "0", "numpad0"]) {
+        const event = lumine.keymaps.constructor.buildKeydownEvent(value, {
+          target,
+          [modifier]: true,
+        });
+        lumine.keymaps.handleKeyboardEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+      }
+    }
+    expect(zoomIn).toHaveBeenCalledTimes(4);
+    expect(zoomOut).toHaveBeenCalledTimes(4);
+    expect(resetZoom).toHaveBeenCalledTimes(4);
+    expect(view.zoom).toBe(1.25);
+  });
+
+  it("zooms naturally with plain controls and steps through presets by command", async () => {
     const view = item.view;
     const key = (value) =>
       lumine.keymaps.handleKeyboardEvent(
         lumine.keymaps.constructor.buildKeydownEvent(value, { target: view.element }),
       );
-    const modifier = process.platform === "darwin" ? "cmd" : "ctrl";
+    const step = (direction) =>
+      lumine.commands.dispatch(view.element, `image-editor:zoom-${direction}-level`);
     view.resetZoom();
     view.refs.zoomInButton.click();
     expect(view.zoom).toBeCloseTo(1.1, 10);
@@ -707,23 +734,23 @@ describe("image toolbar context events", () => {
     expect(view.zoom).toBeCloseTo(1, 10);
 
     for (const expected of [1.25, 1.5, 2, 3, 4, 4]) {
-      key(`${modifier}-+`);
+      step("next");
       expect(view.zoom).toBe(expected);
     }
     await conditionPromise(() => view.renderedTransform?.zoom === 4);
     for (const expected of [3, 2, 1.5, 1.25, 1, 0.75, 0.5, 0.5]) {
-      key(`${modifier}--`);
+      step("previous");
       expect(view.zoom).toBe(expected);
     }
     await conditionPromise(() => view.renderedTransform?.zoom === 0.5);
     view.zoomToCenterPoint(0.73);
-    key(`${modifier}-=`);
+    step("next");
     expect(view.zoom).toBe(0.75);
     view.zoomToCenterPoint(0.73);
-    key(`${modifier}-_`);
+    step("previous");
     expect(view.zoom).toBe(0.5);
     view.zoomToCenterPoint(1.25 + 1e-10);
-    key(`${modifier}--`);
+    step("previous");
     expect(view.zoom).toBe(1);
     expect(view.auto).toBe(false);
 
