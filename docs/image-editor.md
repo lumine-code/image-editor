@@ -29,7 +29,15 @@ In your `package.json`:
 
 ```ts
 type ImageEditorService = {
-  openFromDataUrl(dataUrl: string, title?: string): Promise<ImageEditor | undefined>;
+  openFromDataUrl(
+    dataUrl: string,
+    title?: string,
+    options?: {
+      pane?: Pane;
+      activation?: ReturnType<Workspace["capturePaneActivation"]>;
+      signal?: AbortSignal;
+    },
+  ): Promise<ImageEditor | undefined>;
 };
 ```
 
@@ -59,7 +67,7 @@ module.exports = {
 
 ## Behavior
 
-The item is added to the **active pane and activated**, so the call takes focus. There is no option to open it in a split or in the background — open it when the user asked for it, not as a side effect of something in the background.
+By default the item opens in the active pane and takes focus. Pass `options.pane` to place it in an existing pane. Pass a workspace activation capture or abort signal to cancel a pending open, and dispose the capture after the operation.
 
 **Always pass a `title`.** Several images opened without one all read `Untitled Image`, and the user has no way to tell them apart.
 
@@ -73,7 +81,7 @@ Data URLs hold the whole image in memory, encoded. Large images are better writt
 
 ## Teardown
 
-Return a `Disposable` that drops your reference. Items you opened belong to the workspace; do not destroy them on teardown, since the user may still be looking at them.
+Return a `Disposable` that drops your reference. The provider destroys an image editor it creates if opening leaves it unattached. Presented items belong to the workspace and can outlive the service connection.
 
 ## Versioning
 

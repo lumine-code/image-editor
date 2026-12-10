@@ -395,6 +395,57 @@ describe("image-editor", () => {
       expect(open).toHaveBeenCalledWith(editor);
     });
 
+    it("opens the PNG in the requested pane and keeps the accepted image alive", async () => {
+      const workspace = lumine.workspace;
+      const source = workspace.getActivePane();
+      const pane = source.splitRight({ activate: false });
+      const activation = workspace.capturePaneActivation(source);
+      const { signal } = new AbortController();
+      let editor;
+      try {
+        editor = await mainModule.provideImageEditor().openFromDataUrl(DATA_URL, "Scoped PNG", {
+          pane,
+          activation,
+          signal,
+        });
+        expect(workspace.paneForItem(editor)).toBe(pane);
+        expect(editor.getDataUrl()).toBe(DATA_URL);
+        expect(editor.destroyed).toBe(false);
+        expect(editor.document.destroyed).toBe(false);
+        expect(signal.aborted).toBe(false);
+      } finally {
+        activation.dispose();
+        editor?.destroy();
+      }
+    });
+
+    it("releases the image and its document when the workspace open is cancelled", async () => {
+      const workspace = lumine.workspace;
+      const pane = workspace.getActivePane();
+      const controller = new AbortController();
+      const nativeOpen = workspace.open.bind(workspace);
+      let created, destroy;
+      spyOn(workspace, "open").and.callFake((editor, options) => {
+        created = editor;
+        destroy = spyOn(editor, "destroy").and.callThrough();
+        expect(options.pane).toBe(pane);
+        expect(options.signal).toBe(controller.signal);
+        const opening = nativeOpen(editor, options);
+        controller.abort();
+        return opening;
+      });
+
+      expect(
+        await mainModule.provideImageEditor().openFromDataUrl(DATA_URL, "Cancelled PNG", {
+          pane,
+          signal: controller.signal,
+        }),
+      ).toBeUndefined();
+      expect(workspace.paneForItem(created)).toBeUndefined();
+      expect(destroy).toHaveBeenCalledTimes(1);
+      expect(created.document.destroyed).toBe(true);
+    });
+
     it("opens explicitly selected files through the workspace", async () => {
       const open = spyOn(lumine.workspace, "open").and.callThrough();
 
