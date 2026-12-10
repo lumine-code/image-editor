@@ -93,4 +93,42 @@ describe("shared image snapshots", () => {
     expect(restored.getFileState()).toBe("modified");
     expect(color(restored.view)).toEqual([0, 255, 0, 255]);
   });
+
+  it("preserves a restored pane's view state when the workspace saves during image decode", async () => {
+    const image = await lumine.workspace.open(path.join(__dirname, "fixtures/sample.png"));
+    await conditionPromise(() => image.view.loaded);
+    image.view.zoom = 3;
+    image.view.auto = false;
+    const documentId = image.document.id;
+    const state = JSON.parse(JSON.stringify(await lumine.captureState()));
+    const restoredImage = () =>
+      lumine.workspace
+        .getPaneItems()
+        .find((item) => item.getPaneItemDocument?.()?.id === documentId);
+
+    const viewPrototype = Object.getPrototypeOf(image.view);
+    const decode = viewPrototype._decodeImage;
+    const ready = Promise.withResolvers();
+    const pending = spyOn(viewPrototype, "_decodeImage").and.callFake(async function (...args) {
+      await ready.promise;
+      return decode.apply(this, args);
+    });
+    let interim;
+    try {
+      await lumine.deserialize(state);
+      const restored = restoredImage();
+      await conditionPromise(() => pending.calls.any());
+      expect(restored.view.loaded).toBe(false);
+      interim = JSON.parse(JSON.stringify(await lumine.captureState()));
+      expect(restored.view.loaded).toBe(false);
+    } finally {
+      ready.resolve();
+    }
+
+    await lumine.deserialize(interim);
+    const restored = restoredImage();
+    await conditionPromise(() => restored.view.loaded);
+    expect(restored.view.zoom).toBe(3);
+    expect(restored.view.auto).toBe(false);
+  });
 });
