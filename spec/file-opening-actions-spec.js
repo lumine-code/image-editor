@@ -129,11 +129,15 @@ describe("image-editor shared file opening actions", () => {
     await lumine.packages.deactivatePackage("launcher");
     const first = jasmine.createSpy("first Launcher");
     const next = jasmine.createSpy("replacement Launcher");
-    const firstLease = lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: first });
-    const nextLease = lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: next });
-    leases.add(firstLease, nextLease);
+    const firstService = { open: first };
+    const hub = lumine.packages.serviceHub;
+    const firstLease = hub.provide("launcher", "1.0.0", firstService);
+    const duplicateLease = hub.provide("launcher", "1.0.0", firstService);
+    const nextLease = hub.provide("launcher", "1.0.0", { open: next });
+    leases.add(firstLease, duplicateLease, nextLease);
     const row = picker.rows.find((row) => row.filePath === targetPath);
 
+    firstLease.dispose();
     await picker.performFileAction(row, "with");
     expect(next).toHaveBeenCalledOnceWith({ path: targetPath, pane });
     expect(first).not.toHaveBeenCalled();
@@ -142,7 +146,7 @@ describe("image-editor shared file opening actions", () => {
     await picker.performFileAction(row, "with");
     expect(first).toHaveBeenCalledOnceWith({ path: targetPath, pane });
 
-    firstLease.dispose();
+    duplicateLease.dispose();
     await expectAsync(picker.performFileAction(row, "with")).toBeRejectedWithError(
       "The Launcher package is not available.",
     );
