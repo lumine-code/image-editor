@@ -69,6 +69,11 @@
     "prettier": "^3.10.1"
   },
   "consumedServices": {
+    "launcher": {
+      "versions": {
+        "^1.0.0": "consumeLauncher"
+      }
+    },
     "metadata": {
       "versions": {
         "^1.0.0": "consumeMetadata"

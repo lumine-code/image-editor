@@ -120,16 +120,32 @@ describe("image-editor shared file opening actions", () => {
   it("passes the selected filename and source pane to the chooser", async () => {
     await lumine.packages.deactivatePackage("launcher");
     const choose = jasmine.createSpy("choose image opener");
-    leases.add(
-      lumine.commands.add("lumine-workspace", {
-        "launcher:open": (event) => {
-          event.stopPropagation();
-          choose(event.detail);
-        },
-      }),
-    );
+    leases.add(lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: choose }));
     expect((await click({ altKey: true })).status).toBe("success");
     expect(choose).toHaveBeenCalledOnceWith({ path: targetPath, pane });
+  });
+
+  it("uses the remaining Launcher provider without recreating the folder picker", async () => {
+    await lumine.packages.deactivatePackage("launcher");
+    const first = jasmine.createSpy("first Launcher");
+    const next = jasmine.createSpy("replacement Launcher");
+    const firstLease = lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: first });
+    const nextLease = lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: next });
+    leases.add(firstLease, nextLease);
+    const row = picker.rows.find((row) => row.filePath === targetPath);
+
+    await picker.performFileAction(row, "with");
+    expect(next).toHaveBeenCalledOnceWith({ path: targetPath, pane });
+    expect(first).not.toHaveBeenCalled();
+
+    nextLease.dispose();
+    await picker.performFileAction(row, "with");
+    expect(first).toHaveBeenCalledOnceWith({ path: targetPath, pane });
+
+    firstLease.dispose();
+    await expectAsync(picker.performFileAction(row, "with")).toBeRejectedWithError(
+      "The Launcher package is not available.",
+    );
   });
 
   it("uses registered external and reveal handlers for the selected filename", async () => {
