@@ -151,12 +151,73 @@ describe("image-editor shared file opening actions", () => {
   it("uses registered external and reveal handlers for the selected filename", async () => {
     const open = spyOn(external, "openExternal").and.resolveTo("");
     const show = spyOn(external, "showInFolder").and.resolveTo("");
+    const workspaceOpen = spyOn(lumine.workspace, "open");
+    pane.setPendingItem(item);
     expect((await click({ ctrlKey: true, altKey: true })).status).toBe("success");
     await item.view.showFileList();
     await picker.selectList.selectItem(picker.rows.find((row) => row.filePath === targetPath));
     expect((await click({ altKey: true, shiftKey: true })).status).toBe("success");
     expect(open).toHaveBeenCalledOnceWith(targetPath);
     expect(show).toHaveBeenCalledOnceWith(targetPath);
+    expect(workspaceOpen).not.toHaveBeenCalled();
+    expect(pane.getActiveItem()).toBe(item);
+    expect(pane.getPendingItem()).toBe(item);
+  });
+
+  it("uses the latest live Open External provider from the existing folder picker", async () => {
+    await lumine.packages.deactivatePackage("open-external");
+    const workspaceOpen = spyOn(lumine.workspace, "open");
+    const first = jasmine.createSpy("first Open External provider").and.resolveTo("");
+    const next = jasmine.createSpy("next Open External provider").and.resolveTo("");
+    const hub = lumine.packages.serviceHub;
+    const firstService = { openExternal: first, showInFolder: first };
+    const firstLease = hub.provide("open-external", "1.0.0", firstService);
+    const duplicateLease = hub.provide("open-external", "1.0.0", firstService);
+    const nextLease = hub.provide("open-external", "1.0.0", {
+      openExternal: next,
+      showInFolder: next,
+    });
+    leases.add(firstLease, duplicateLease, nextLease);
+
+    firstLease.dispose();
+    const row = picker.selectList.getSelectedItem();
+    await picker.performFileAction(row, "external");
+    expect(next).toHaveBeenCalledOnceWith(targetPath);
+    expect(first).not.toHaveBeenCalled();
+
+    nextLease.dispose();
+    await picker.performFileAction(row, "show");
+    expect(first).toHaveBeenCalledOnceWith(targetPath);
+
+    duplicateLease.dispose();
+    for (const command of [
+      "image-editor:open-selected-external",
+      "image-editor:show-selected-in-folder",
+    ]) {
+      expect((await picker.selectList.getActionAvailability(command)).status).toBe("available");
+      await expectAsync(picker.selectList.runAction(command)).toBeRejectedWithError(
+        "The Open External service is not available.",
+      );
+    }
+    expect(workspaceOpen).not.toHaveBeenCalled();
+    expect(picker.selectListHost.isVisible()).toBe(true);
+  });
+
+  it("drops stale rows and aborted actions before invoking Open External", async () => {
+    const open = spyOn(external, "openExternal").and.resolveTo("");
+    const show = spyOn(external, "showInFolder").and.resolveTo("");
+    const stale = picker.selectList.getSelectedItem();
+    picker.selectListHost.cancel();
+    await item.view.showFileList();
+    const current = picker.rows.find((row) => row.filePath === targetPath);
+    const signal = AbortSignal.abort();
+
+    await picker.performFileAction(stale, "external");
+    await expectAsync(picker.performFileAction(current, "show", { signal })).toBeRejectedWith(
+      signal.reason,
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
   });
 
   it("finishes a committed opening before retiring the replaced pending source's picker", async () => {
@@ -174,8 +235,10 @@ describe("image-editor shared file opening actions", () => {
       ["alt-enter", "image-editor:open-selected-with"],
       ["ctrl-alt-enter", "image-editor:open-selected-external"],
       ["alt-shift-enter", "image-editor:show-selected-in-folder"],
-    ])
+    ]) {
       expect(lumine.keymaps.findKeyBindings({ target, keystrokes })[0]?.command).toBe(command);
+      expect(lumine.commands.canDispatch(item.element, command)).toBe(false);
+    }
     for (const keystrokes of ["shift-enter", "ctrl-shift-enter"])
       expect(
         lumine.keymaps

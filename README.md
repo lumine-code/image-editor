@@ -161,6 +161,7 @@ With Metadata available, left-click the image status tile to inspect its file an
 ## Services
 
 - `launcher`: consumed to choose an opener for an image in the folder picker.
+- `open-external`: consumed to open a selected image in its system application or reveal it in the file manager.
 - `metadata`: consumed to open the shared metadata panel for the current image.
 - [`image-editor`](docs/image-editor.md): provided to let other packages open images from data URLs without saving to disk — exposes `openFromDataUrl(dataUrl, title)`.
 - `navigation.adapter`: provided to [navigation-panel](https://github.com/lumine-code/navigation-panel) to list all images of the current folder; clicking an entry loads that image in the same editor.
