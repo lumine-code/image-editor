@@ -267,7 +267,7 @@ describe("native image pixels and ownership", () => {
     items.push(source, destination);
     await wait(() => pixels(source.view) && pixels(destination.view));
     const before = pixels(destination.view).join();
-    destination.view.invertColors();
+    await destination.view.invertColors();
     await wait(() => {
       const rendered = pixels(destination.view);
       return rendered && rendered.join() !== before && destination.document.pixelBlob;
