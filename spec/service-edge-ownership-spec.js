@@ -114,4 +114,58 @@ describe("Image service edge ownership", () => {
     provide("status-bar", service);
     expect(service.root.querySelector(".status-image").textContent).toContain("2x2");
   });
+
+  it("keeps its existing status tile during image serialization and admits a new provider on reactivation", async () => {
+    const packages = lumine.packages;
+    const previous = status();
+    const previousLease = provide("status-bar", previous);
+    const previousTile = previous.root.querySelector(".status-image");
+    const replacement = status();
+    const filePath = image.getPath();
+    const changed = document.createElement("canvas");
+    changed.width = 4;
+    changed.height = 3;
+    changed.getContext("2d").fillRect(0, 0, changed.width, changed.height);
+    await image.view.commitCanvas(changed);
+    expect(image.getFileState()).toBe("modified");
+
+    const preparing = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const pixels = image.getPaneItemDocument().pixelBlob;
+    const readPixels = pixels.arrayBuffer.bind(pixels);
+    spyOn(pixels, "arrayBuffer").and.callFake(async () => {
+      preparing.resolve();
+      await release.promise;
+      return readPixels();
+    });
+
+    const stopping = packages.deactivatePackage("image-editor");
+    try {
+      await Promise.race([
+        preparing.promise,
+        stopping.then(() => {
+          throw new Error("Image editor deactivation did not prepare the edited pixels");
+        }),
+      ]);
+      expect(packages.getPackageLifecycleState("image-editor")).toBe("deactivating");
+      provide("status-bar", replacement);
+
+      expect(previousTile).not.toBeNull();
+      expect(previous.root.querySelector(".status-image")).toBe(previousTile);
+      expect(replacement.root.querySelector(".status-image")).toBeNull();
+
+      release.resolve();
+      await stopping;
+      expect(previous.root.querySelector(".status-image")).toBeNull();
+      previousLease.dispose();
+
+      await packages.activatePackage("image-editor");
+      const reopened = await lumine.workspace.open(filePath);
+      await conditionPromise(() => reopened.view.loaded);
+      expect(replacement.root.querySelector(".status-image")?.textContent).toContain("2x2");
+    } finally {
+      release.resolve();
+      await Promise.allSettled([stopping]);
+    }
+  });
 });
