@@ -3,10 +3,10 @@ const os = require("node:os");
 const path = require("node:path");
 
 describe("image editor Save As", () => {
-  let item, view, window, directory, original, destination, releaseEncode;
+  let item, view, window, directory, original, destination, alias, releaseEncode;
 
   beforeEach(async () => {
-    item = directory = releaseEncode = null;
+    item = directory = alias = releaseEncode = null;
     jasmine.useRealClock();
     jasmine.attachToDOM(lumine.workspace.getElement());
     const { mainModule } = await lumine.packages.activatePackage("image-editor");
@@ -26,10 +26,12 @@ describe("image editor Save As", () => {
     const file = item?.file;
     item?.destroy();
     releaseEncode?.();
+    await lumine.workspace.discardEditorWindows();
     await file?.closed;
     await lumine.packages.deactivatePackage("image-editor");
     await lumine.fileWatchClient.settlePendingTeardown();
     if (directory) {
+      if (alias) await fs.promises.unlink(alias);
       await fs.promises.rm(original, { force: true });
       await fs.promises.rm(destination, { force: true });
       await fs.promises.rmdir(directory);
@@ -59,6 +61,132 @@ describe("image editor Save As", () => {
     });
     return encoding.promise;
   }
+
+  async function writeDestination() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 7;
+    canvas.height = 5;
+    canvas.getContext("2d").fillRect(0, 0, canvas.width, canvas.height);
+    const disk = Buffer.from(canvas.toDataURL().split(",")[1], "base64");
+    await fs.promises.writeFile(destination, disk);
+    return disk;
+  }
+
+  it("keeps an open dirty destination in another window when Save As chooses its path or alias", async () => {
+    expect(await item.saveAs(original)).toBe(true);
+    const workspace = lumine.workspace;
+    const sourcePane = workspace.paneForItem(item);
+    const disk = await writeDestination();
+
+    const auxiliary = await workspace.openEditorWindow({ show: false });
+    const destinationPane = auxiliary.getEditorContainer().getActivePane();
+    const opened = await workspace.open(destination, {
+      pane: destinationPane,
+      opener: "image-editor",
+    });
+    const destinationView = opened.view;
+    await conditionPromise(() => destinationView.loaded && destinationView.refs.image.complete);
+    destinationView.selectionStartImg = { x: 0, y: 0 };
+    destinationView.selectionEndImg = { x: 7, y: 3 };
+    destinationView.setSelectionVisibility(true);
+    destinationView.updateSelectionBox();
+    await destinationView.cropToSelection();
+    expect(opened.getFileState()).toBe("modified");
+    const destinationRevision = opened.document.pixelRevision;
+    const destinationPixels = opened.document.pixelBlob;
+
+    const linkPath = path.join(directory, "alias");
+    await fs.promises.symlink(
+      directory,
+      linkPath,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    alias = linkPath;
+    const dialog = spyOn(window, "showSaveDialog");
+    const finished = jasmine.createSpy("Save As completion");
+    for (const filePath of [destination, path.join(alias, path.basename(destination))]) {
+      dialog.and.resolveTo({ filePath });
+      await sourcePane.saveItemAs(item, finished);
+      expect(finished.calls.mostRecent().args[0]?.code).toBe("IMAGE_DESTINATION_IN_USE");
+    }
+
+    expect(item.getPath()).toBe(original);
+    expect(opened.getPath()).toBe(destination);
+    expect(opened.getFileState()).toBe("modified");
+    expect(opened.document.pixelRevision).toBe(destinationRevision);
+    expect(opened.document.pixelBlob).toBe(destinationPixels);
+    expect(opened.view.refs.image.naturalHeight).toBe(3);
+    expect(item.document.constructor.find(destination)).toBe(opened.document);
+    expect(Buffer.compare(await fs.promises.readFile(destination), disk)).toBe(0);
+  });
+
+  it("rechecks the destination when it opens while the source pixels are encoding", async () => {
+    const disk = await writeDestination();
+    const encoding = holdEncode(6, 4);
+    const saving = item.saveAs(destination);
+    await encoding;
+    const pane = lumine.workspace.paneForItem(item);
+    const opened = await lumine.workspace.open(destination, {
+      pane: pane.splitRight(),
+      opener: "image-editor",
+    });
+    releaseEncode();
+
+    try {
+      await expectAsync(saving).toBeRejectedWith(
+        jasmine.objectContaining({ code: "IMAGE_DESTINATION_IN_USE" }),
+      );
+      expect(item.getPath()).toBeNull();
+      expect(item.document.constructor.find(destination)).toBe(opened.document);
+      expect(Buffer.compare(await fs.promises.readFile(destination), disk)).toBe(0);
+    } finally {
+      opened.destroy();
+    }
+  });
+
+  it("shares the saved document with an open requested during the committed write", async () => {
+    await writeDestination();
+    const auxiliary = await lumine.workspace.openEditorWindow({ show: false });
+    const write = fs.promises.writeFile.bind(fs.promises);
+    const release = Promise.withResolvers();
+    let writing = false;
+    spyOn(fs.promises, "writeFile").and.callFake(async (target, ...args) => {
+      if (target === destination) {
+        writing = true;
+        await release.promise;
+      }
+      return write(target, ...args);
+    });
+
+    const saving = item.saveAs(destination);
+    let opener;
+    try {
+      await conditionPromise(() => writing, "Save As reaches the committed write", 2000);
+      const waiting = spyOn(item.document.constructor, "waitForSaveDestination").and.callThrough();
+      opener = lumine.workspace.open(destination, {
+        pane: auxiliary.getEditorContainer().getActivePane(),
+        opener: "image-editor",
+      });
+      await conditionPromise(
+        () => waiting.calls.any(),
+        "destination opener reaches the write reservation",
+        2000,
+      );
+      expect(item.document.constructor.find(destination)).toBeUndefined();
+    } finally {
+      release.resolve();
+    }
+    const [saved, opened] = await Promise.all([saving, opener]);
+    expect(saved).toBe(true);
+    expect(opened.document).toBe(item.document);
+    await conditionPromise(
+      () => opened.view.loaded && opened.view.refs.image.complete,
+      "shared view loads its first pixels after Save As",
+      2500,
+    );
+    expect(await opened.saveAs(destination)).toBe(true);
+    expect(item.getPath()).toBe(destination);
+  });
 
   it("uses one core dialog and saves the pending crop to the chosen path", async () => {
     const selection = Promise.withResolvers();
