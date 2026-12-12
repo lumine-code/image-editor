@@ -22,11 +22,12 @@ describe("image-editor folder opening in Launcher", () => {
     lumine.config.set("tree-view.sortByExtension", false);
     projectPaths = lumine.project.getPaths();
     pane = lumine.workspace.getCenter().getActivePane().splitRight({ activate: false });
-    spyOn(lumine.workspace, "openPathInNewWindow").and.resolveTo();
+    spyOn(lumine.applicationDelegate, "open");
   });
 
   afterEach(async () => {
     await lumine.packages.deactivatePackage("launcher");
+    await lumine.workspace.discardEditorWindows();
     await lumine.packages.deactivatePackage("image-editor");
     await lumine.packages.deactivatePackage("tree-view");
     await lumine.fileWatchClient.settlePendingTeardown();
@@ -43,15 +44,16 @@ describe("image-editor folder opening in Launcher", () => {
     });
   });
 
-  async function openFolder() {
+  async function openFolder(action) {
     const host = await main.getLauncher().open({ path: directory, pane });
     const list = host.getModel();
-    expect(list.getSelectedItem().id).toBe("project-folder:new-window");
-    await list.selectItemById("opener:image-editor:folder");
+    expect(list.getSelectedItem().id).toBe("project-folder");
+    await list.selectItemById("image-editor:folder");
     expect(list.getSelectedItem().label).toBe("Image Editor");
-    expect(list.getSelectedItem().destinations).toEqual(["current"]);
-    expect((await list.confirmSelection()).status).toBe("success");
-    expect(lumine.workspace.openPathInNewWindow).not.toHaveBeenCalled();
+    const result = action ? await list.runAction(action) : await list.confirmSelection();
+    expect(result.status).toBe("success");
+    if (action !== "launcher:open-in-new-window")
+      expect(lumine.applicationDelegate.open).not.toHaveBeenCalled();
     expect(lumine.project.getPaths()).toEqual(projectPaths);
   }
 
@@ -77,9 +79,73 @@ describe("image-editor folder opening in Launcher", () => {
 
   it("reports a folder with only hidden or nested images without opening a tab", async () => {
     const info = spyOn(lumine.notifications, "addInfo");
-    await openFolder();
+    await openFolder("launcher:open-in-current-window");
     await conditionPromise(() => info.calls.any());
     expect(info).toHaveBeenCalledTimes(1);
     expect(pane.getItems()).toEqual([]);
+  });
+
+  it("carries the folder opener into a new window and opens the first image at startup", async () => {
+    const first = path.join(directory, "first.png");
+    fs.copyFileSync(sample, first);
+    await openFolder("launcher:open-in-new-window");
+    expect(lumine.applicationDelegate.open).toHaveBeenCalledTimes(1);
+    expect(lumine.applicationDelegate.open.calls.first().args[0]).toEqual(
+      jasmine.objectContaining({
+        pathsToOpen: [directory],
+        opener: "image-editor:folder",
+        openerPath: directory,
+        newWindow: true,
+      }),
+    );
+    expect(pane.getItems()).toEqual([]);
+
+    // Exercise the receiving window's startup code without launching a second process.
+    const [{ opener, openerPath }] = lumine.applicationDelegate.open.calls.first().args;
+    await lumine.openLocations([{ pathToOpen: openerPath, opener }]);
+    const image = lumine.workspace.getCenter().getActivePaneItem();
+    expect(image.getURI()).toBe(first);
+    await conditionPromise(() => image.view.loaded);
+  });
+
+  async function openDetachedFolder() {
+    const extra = await lumine.workspace.openEditorWindow({ show: false });
+    spyOn(lumine.workspace, "openEditorWindow").and.resolveTo(extra);
+    spyOn(extra, "show").and.resolveTo();
+    spyOn(extra, "focus").and.resolveTo();
+    await openFolder("launcher:open-in-detached-window");
+    expect(lumine.workspace.openEditorWindow).toHaveBeenCalledOnceWith({ show: false });
+    return extra;
+  }
+
+  it("opens one image in the detached pane even when the same file is already visible", async () => {
+    const first = path.join(directory, "first.png");
+    fs.copyFileSync(sample, first);
+    const original = await lumine.workspace.open(first, { pane, opener: "image-editor" });
+    lumine.config.set("core.reuseOpenFilesAcrossPanes", true);
+    const opened = [];
+    const subscription = lumine.workspace.onDidOpen(({ uri }) => opened.push(uri));
+    try {
+      const extra = await openDetachedFolder();
+      const image = extra.getEditorContainer().getActivePaneItem();
+      expect(image).not.toBe(original);
+      expect(image.getURI()).toBe(first);
+      expect(pane.getActiveItem()).toBe(original);
+      expect(opened).toEqual([first]);
+      expect(extra.show).toHaveBeenCalledTimes(1);
+      expect(extra.focus).toHaveBeenCalledTimes(1);
+      await conditionPromise(() => image.view.loaded);
+    } finally {
+      subscription.dispose();
+    }
+  });
+
+  it("releases an empty detached window and reports the empty folder in the source window", async () => {
+    const info = spyOn(lumine.notifications, "addInfo");
+    const extra = await openDetachedFolder();
+    expect(extra.isDestroyed()).toBeTrue();
+    expect(extra.show).not.toHaveBeenCalled();
+    expect(extra.focus).not.toHaveBeenCalled();
+    expect(info.calls.first().args[1].window).toBe(pane.getContainer().getWindow());
   });
 });

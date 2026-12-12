@@ -135,7 +135,7 @@ describe("image-editor tree directory navigation", () => {
       const opened = [];
       leases.push(lumine.workspace.onDidOpen(({ uri }) => opened.push(uri)));
 
-      await lumine.workspace.open(directory, { opener, pane, pending: true });
+      expect(await lumine.workspace.open(directory, { opener, pane, pending: true })).toBe(image);
 
       expect(pane.getPendingItem()).toBe(image);
       expect(image.getURI()).toBe(last);
