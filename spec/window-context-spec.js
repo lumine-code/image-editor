@@ -68,17 +68,48 @@ describe("image presentation windows", () => {
     spyOn(domWindow.performance, "now").and.returnValue(100);
     spyOn(domWindow, "requestAnimationFrame").and.callFake((callback) => frames.push(callback));
     spyOn(domWindow, "cancelAnimationFrame");
+    const render = spyOn(view, "_renderTransform").and.callThrough();
+    const controls = spyOn(view, "_syncZoomControls").and.callThrough();
+    view.zoom = 1.5;
+    view.updateTransform();
     view.zoom = 2;
     view.updateTransformSmooth(120);
+    expect(frames.length).toBe(1);
     frames[0](99);
     const transform = () => new domWindow.DOMMatrix(view.refs.image.style.transform);
     expect(transform().a).toBe(1);
+    expect(render).not.toHaveBeenCalled();
     frames[1](160);
     expect(transform().a).toBeGreaterThan(1);
     expect(transform().a).toBeLessThan(2);
     frames[2](220);
     expect(transform().a).toBe(2);
-    expect(view.smoothTransformRAF).toBeNull();
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(controls).toHaveBeenCalledTimes(1);
+    expect(view.transformFrame.pending).toBeFalse();
+  });
+
+  it("resumes a pending transform after a cancelled transfer and ignores the old frame", () => {
+    const view = image.view;
+    view.disableAutoZoom();
+    view.updateTransform({ immediate: true });
+    const previous = view.renderedTransform;
+    const frames = [];
+    spyOn(view.window, "requestAnimationFrame").and.callFake(
+      (callback) => frames.push(callback) - 1,
+    );
+    const cancel = spyOn(view.window, "cancelAnimationFrame");
+    view.translateX += 27;
+    view.updateTransform();
+    const state = view.prepareWindowChange();
+    expect(cancel).toHaveBeenCalledWith(0);
+    view.cancelWindowChange({ state });
+    frames[0](100);
+    expect(view.renderedTransform).toBe(previous);
+    expect(view.transformFrame.pending).toBeTrue();
+    frames[1](116);
+    expect(view.renderedTransform.translateX).toBe(view.translateX);
+    expect(view.transformFrame.pending).toBeFalse();
   });
 
   it("fits resized image bounds before paint, without waiting for another animation frame", async () => {

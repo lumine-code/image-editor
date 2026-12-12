@@ -316,7 +316,7 @@ describe("image toolbar context events", () => {
       expect(view.translateY).toBe(y);
       await conditionPromise(
         () =>
-          !view.smoothTransformRAF &&
+          !view.transformFrame.pending &&
           input.value === "100%" &&
           view.renderedTransform?.zoom === 1 &&
           view.renderedTransform.translateX === x &&
@@ -341,7 +341,7 @@ describe("image toolbar context events", () => {
       expect(view.auto).toBe(true);
       middleClick(input, "auxclick");
       expect(center).not.toHaveBeenCalled();
-      expect(view.smoothTransformRAF).toBeNull();
+      expect(view.transformFrame.pending).toBeFalse();
       await expectCentered();
     } finally {
       lumine.config.set(option, previous);

@@ -47,6 +47,33 @@ describe("image editor middle-button panning", () => {
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
+  it("ignores callbacks already queued when the gesture pauses or stops", () => {
+    middleClick();
+    const handler = view.mouseHandler;
+    const pan = handler.middlePan;
+    const frames = [];
+    spyOn(pan.window, "requestAnimationFrame").and.callFake(
+      (callback) => frames.push(callback) - 1,
+    );
+    spyOn(pan.window, "cancelAnimationFrame");
+    const before = transform();
+    handler.handleMiddlePan({ clientX: 240, clientY: 140 });
+    handler.handleMiddlePan({ clientX: 160, clientY: 140 });
+    handler.handleMiddlePan({ clientX: 240, clientY: 140 });
+    expect(frames.length).toBe(2);
+    frames[0](pan.time + 16);
+    expect(transform()).toEqual(before);
+    expect(frames.length).toBe(2);
+    frames[1](pan.time + 16);
+    const moved = transform();
+    expect(moved[0]).toBeLessThan(before[0]);
+    expect(frames.length).toBe(3);
+    handler.stopMiddlePan();
+    frames[2](pan.time + 16);
+    expect(transform()).toEqual(moved);
+    expect(frames.length).toBe(3);
+  });
+
   it("autoscrolls from the held pointer position and stops on middle release", async () => {
     const [x, y, zoom] = transform();
     expect(mouse(container, "mousedown", { buttons: 4 }).defaultPrevented).toBe(true);

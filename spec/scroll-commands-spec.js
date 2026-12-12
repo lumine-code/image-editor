@@ -44,7 +44,7 @@ describe("image scroll commands", () => {
       expect(view.translateY).toBeCloseTo(start.y + height, 8);
       dispatch("left");
       expect(view.translateX).toBeCloseTo(start.x + width, 8);
-      expect(view.smoothTransformRAF).not.toBeNull();
+      expect(view.transformFrame.pending).toBeTrue();
       expect(view.auto).toBe(false);
       await conditionPromise(
         () =>

@@ -30,7 +30,7 @@ module.exports = {
           view?.loaded &&
           image?.complete &&
           image.naturalWidth > 0 &&
-          !view.smoothTransformRAF &&
+          !view.transformFrame.pending &&
           image.getBoundingClientRect().top >
             view.refs.imageControls.getBoundingClientRect().bottom,
         );
