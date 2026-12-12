@@ -21,7 +21,9 @@ Image operations run in order for each image and share one queue across its open
 
 Opening another image in a pending tab reuses the image editor and its view. The next image is decoded before replacing the current document, and editing an image keeps its tab open. Folder navigation uses the same loading path and asks before discarding unsaved changes. The folder picker uses the selected file's default opener and also offers other opening actions.
 
-Folder navigation uses the tree-view directory service, which follows its sorting and file visibility settings even with no project folder open. The service uses the default sorting when those settings are unavailable.
+Right-click a folder in the tree view and choose **Open… → Image Editor** to open its first visible image in the current window. This leaves the project unchanged and skips subfolders. If the folder has no visible images, Image Editor shows a notification.
+
+Opening a folder and navigating between images both follow the tree view's sorting and file visibility settings, even outside the project. The directory service uses the default sorting when those settings are unavailable.
 
 Use the commands under **Packages → Image Editor** to step through images side by side or jump to the first or last image. Each visible pane in the current window follows its own folder order. Previous and next respect the image cycling setting.
 

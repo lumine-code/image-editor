@@ -111,6 +111,64 @@ describe("image-editor tree directory navigation", () => {
     );
   }
 
+  describe("opening a folder", () => {
+    const opener = "image-editor:folder";
+
+    it("offers the folder choice only while a directory provider is available", async () => {
+      const choices = () => lumine.workspace.getAvailablePathOpeners(directory).map(({ id }) => id);
+      expect(choices()).not.toContain(opener);
+      const service = provider([original]);
+      const lease = provide(service);
+      await view.getFileList();
+      service.listFiles.calls.reset();
+
+      expect(choices()).toContain(opener);
+      expect(service.listFiles).not.toHaveBeenCalled();
+      lease.dispose();
+      expect(choices()).not.toContain(opener);
+    });
+
+    it("reuses the preview in provider order and publishes only the actual file URI", async () => {
+      provide(provider([text, last, original, copy]));
+      const pane = lumine.workspace.paneForItem(image);
+      pane.setPendingItem(image);
+      const opened = [];
+      leases.push(lumine.workspace.onDidOpen(({ uri }) => opened.push(uri)));
+
+      await lumine.workspace.open(directory, { opener, pane, pending: true });
+
+      expect(pane.getPendingItem()).toBe(image);
+      expect(image.getURI()).toBe(last);
+      expect(opened).toEqual([last]);
+      await lumine.workspace.open(directory, { opener, pane });
+      expect(pane.getItems()).toEqual([image]);
+      expect(pane.getActiveItem()).toBe(image);
+      expect(lumine.workspace.getPaneItemForURI(last)).toBe(image);
+    });
+
+    it("drops a cancelled listing before opening a file or notifying the user", async () => {
+      const service = provider([original]);
+      provide(service);
+      await view.getFileList();
+      const listing = Promise.withResolvers();
+      service.listFiles.calls.reset();
+      service.listFiles.and.returnValue(listing.promise);
+      const controller = new AbortController();
+      const info = spyOn(lumine.notifications, "addInfo");
+      const open = spyOn(lumine.workspace, "open").and.callThrough();
+      const opening = lumine.workspace.open(directory, { opener, signal: controller.signal });
+      await conditionPromise(() => service.listFiles.calls.any());
+      controller.abort();
+      listing.resolve([last]);
+      await opening;
+      await flushMicrotasks();
+
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(info).not.toHaveBeenCalled();
+      expect(image.getPath()).toBe(original);
+    });
+  });
+
   it("uses the provider's visible image order for arrows and first/last commands", async () => {
     const service = provider([last, text, original, copy]);
     provide(service);
