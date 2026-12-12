@@ -647,6 +647,33 @@ describe("image-editor tree directory navigation", () => {
       replies[2].resolve(1);
       expect(await third).toBe(false);
     });
+
+    it("keeps edits added while the discard question was open", async () => {
+      const navigating = view.loadImageFromNavigation(copy);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      const source = image.document;
+      await view.invertColors();
+      await source.operationQueue.whenIdle();
+      const latest = source.pixelBlob;
+      replies[0].resolve(2);
+      expect(await navigating).toBeFalse();
+      expect(image.document).toBe(source);
+      expect(source.pixelBlob).toBe(latest);
+      expect(image.getFileState()).toBe("modified");
+      expect(image.getPath()).toBe(original);
+    });
+
+    it("does not apply an old save decision to a relocated document", async () => {
+      const save = spyOn(view, "save").and.resolveTo(true);
+      const navigating = view.loadImageFromNavigation(copy);
+      image.setPath(last);
+      image.setPath(original);
+      replies[0].resolve(0);
+      expect(await navigating).toBeFalse();
+      expect(save).not.toHaveBeenCalled();
+      expect(image.getFileState()).toBe("modified");
+      expect(image.getPath()).toBe(original);
+    });
   });
 
   it("refreshes visible navigation headers when the directory policy changes", async () => {
