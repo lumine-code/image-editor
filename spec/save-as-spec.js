@@ -72,6 +72,65 @@ describe("image editor Save As", () => {
     return disk;
   }
 
+  it("indexes both splits by the new path before publishing the first Save As notification", async () => {
+    expect(await item.saveAs(original)).toBe(true);
+    const workspace = lumine.workspace;
+    const { item: copy } = await workspace.copyPaneItem(item, { splitDirection: "right" });
+    const bindings = [];
+    const changes = workspace.onDidChangePaneItemURI(({ item: changed }) => {
+      if (changed !== item && changed !== copy) return;
+      bindings.push({
+        previous: workspace.getPaneItemsForURI(original),
+        next: workspace.getPaneItemsForURI(destination),
+      });
+    });
+    try {
+      expect(await item.saveAs(destination)).toBe(true);
+      expect(bindings.length).toBe(2);
+      for (const { previous, next } of bindings) {
+        expect(previous).toEqual([]);
+        expect(next).toEqual([item, copy]);
+      }
+    } finally {
+      changes.dispose();
+      copy.destroy();
+    }
+  });
+
+  it("rejects a stale Save As when the document moves away and back during encoding", async () => {
+    expect(await item.saveAs(original)).toBe(true);
+    const encoding = holdEncode(6, 4);
+    const saving = item.saveAs(destination);
+    await encoding;
+    const previous = item.getPaneItemRevision();
+    item.setPath(destination);
+    item.setPath(original);
+    releaseEncode();
+    expect(await saving).toBe(false);
+    expect(item.getPaneItemRevision()).toBeGreaterThan(previous);
+    expect(item.getPath()).toBe(original);
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(lumine.workspace.getPaneItemForURI(destination)).toBeUndefined();
+    expect(lumine.workspace.getPaneItemForURI(original)).toBe(item);
+  });
+
+  it("rejects a Save As selection after relocation back to the original path", async () => {
+    expect(await item.saveAs(original)).toBe(true);
+    const dialog = Promise.withResolvers();
+    const choose = spyOn(window, "showSaveDialog").and.returnValue(dialog.promise);
+    const pane = lumine.workspace.paneForItem(item);
+    const save = spyOn(item, "saveAs").and.callThrough();
+    const saving = pane.saveItemAs(item);
+    expect(choose).toHaveBeenCalledTimes(1);
+    item.setPath(destination);
+    item.setPath(original);
+    dialog.resolve({ canceled: false, filePath: destination });
+    await saving;
+    expect(save).not.toHaveBeenCalled();
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(item.getPath()).toBe(original);
+  });
+
   it("keeps an open dirty destination in another window when Save As chooses its path or alias", async () => {
     expect(await item.saveAs(original)).toBe(true);
     const workspace = lumine.workspace;
@@ -94,6 +153,10 @@ describe("image editor Save As", () => {
     expect(opened.getFileState()).toBe("modified");
     const destinationRevision = opened.document.pixelRevision;
     const destinationPixels = opened.document.pixelBlob;
+
+    expect(() => item.setPath(destination)).toThrowError(/owns the save destination/);
+    expect(item.document.constructor.find(original)).toBe(item.document);
+    expect(item.document.constructor.find(destination)).toBe(opened.document);
 
     const linkPath = path.join(directory, "alias");
     await fs.promises.symlink(

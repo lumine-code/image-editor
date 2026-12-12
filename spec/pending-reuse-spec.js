@@ -104,6 +104,43 @@ describe("image-editor pending reuse", () => {
     expect(item.getPath()).toBe(otherPath);
   });
 
+  it("publishes a reused URI before image and path observers look up the new item", async () => {
+    const bindings = [];
+    const observe = () =>
+      bindings.push([
+        lumine.workspace.getPaneItemForURI(samplePath),
+        lumine.workspace.getPaneItemForURI(otherPath),
+      ]);
+    item.onDidReplaceFile(observe);
+    item.onDidChangePath(observe);
+    expect(await lumine.workspace.open(otherPath, { pending: true })).toBe(item);
+    expect(bindings.length).toBe(2);
+    for (const [previous, next] of bindings) {
+      expect(previous).toBeUndefined();
+      expect(next).toBe(item);
+    }
+  });
+
+  it("collects only presented image documents without enumerating unrelated tabs", async () => {
+    const main = lumine.packages.getActivePackage("image-editor").mainModule;
+    const detached = new ImageEditor(otherPath);
+    const copy = await item.copy();
+    try {
+      const scan = spyOn(lumine.workspace, "getPaneItems").and.callThrough();
+      const documents = main.openDocuments();
+      expect(documents.size).toBe(1);
+      expect(documents.get(item.document)).toBe(item);
+      expect(documents.has(detached.document)).toBeFalse();
+      main.invalidateNavigationCaches();
+      expect(scan).not.toHaveBeenCalled();
+    } finally {
+      copy.destroy();
+      const file = detached.file;
+      detached.destroy();
+      await file.closed;
+    }
+  });
+
   it("creates a separate item for an ordinary open", async () => {
     const nextItem = await lumine.workspace.open(otherPath);
     expect(nextItem).not.toBe(item);
