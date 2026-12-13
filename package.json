@@ -126,7 +126,7 @@
     },
     "largeImageThreshold": {
       "title": "Async Decode Threshold",
-      "description": "File size (in MB) above which an image is decoded asynchronously as it loads.",
+      "description": "Wait for decoding before opening or reloading files larger than this size in MB. Folder navigation always waits for decoding.",
       "type": "number",
       "minimum": 0.5,
       "maximum": 50,

@@ -191,6 +191,129 @@ describe("image-editor tree directory navigation", () => {
     expect((await view.getFileList()).files).not.toContain(hidden);
   });
 
+  describe("wheel navigation during decoding", () => {
+    let release, started, next, previous, scrollMode, service;
+
+    function afterPaint() {
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+
+    beforeEach(async () => {
+      scrollMode = lumine.config.get("image-editor.switchZoomAndNavigation");
+      lumine.config.set("image-editor.switchZoomAndNavigation", true);
+      // A large, highly compressible image is below the byte threshold for initial opens.
+      const canvas = document.createElement("canvas");
+      canvas.width = 800;
+      canvas.height = 1600;
+      fs.writeFileSync(copy, Buffer.from(canvas.toDataURL().split(",")[1], "base64"));
+      service = provider([original, copy, last]);
+      provide(service);
+      view.element.style.cssText = "position:absolute;width:320px;height:240px;top:0;left:0";
+      await afterPaint();
+      next = spyOn(view, "nextImage").and.callThrough();
+      previous = spyOn(view, "previousImage").and.callThrough();
+
+      const gate = Promise.withResolvers();
+      release = gate.resolve;
+      const first = Promise.withResolvers();
+      started = first.promise;
+      const prototype = view.window.HTMLImageElement.prototype;
+      const decode = prototype.decode;
+      let held = false;
+      spyOn(prototype, "decode").and.callFake(async function () {
+        if (!held && this.src.includes("Copy.png")) {
+          held = true;
+          first.resolve(this);
+          await gate.promise;
+        }
+        return decode.call(this);
+      });
+    });
+
+    afterEach(() => {
+      release?.();
+      lumine.config.set("image-editor.switchZoomAndNavigation", scrollMode);
+    });
+
+    function scroll(direction) {
+      view.lastWheelTime = view.lastNavigationTime = 0;
+      const event = new WheelEvent("wheel", { deltaY: direction * 120, bubbles: true });
+      Object.defineProperty(event, "wheelDeltaY", { value: -event.deltaY });
+      view.refs.imageContainer.dispatchEvent(event);
+      return (direction > 0 ? next : previous).calls.mostRecent().returnValue;
+    }
+
+    it("holds the old pixels and transform until the next image can be shown fitted", async () => {
+      const displayed = view.refs.image;
+      const { src } = displayed;
+      const transform = displayed.style.transform;
+      const loading = scroll(1);
+      expect(await started).not.toBe(displayed);
+      await afterPaint();
+      expect(image.getPath()).toBe(original);
+      expect(displayed.src).toBe(src);
+      expect(displayed.style.transform).toBe(transform);
+
+      release();
+      expect(await loading).toBe(true);
+      expect(image.getPath()).toBe(copy);
+      const bounds = displayed.getBoundingClientRect();
+      const container = view.refs.imageContainer.getBoundingClientRect();
+      expect(bounds.height).toBeCloseTo(container.height, 2);
+      expect(bounds.width).toBeCloseTo(container.height / 2, 2);
+      expect(bounds.left + bounds.right).toBeCloseTo(container.left + container.right, 2);
+      expect(bounds.top).toBeCloseTo(container.top, 2);
+    });
+
+    it("advances past a slow image without publishing it, even when its decode finishes later", async () => {
+      const changes = [];
+      leases.push(image.onDidChangePath((file) => changes.push(file)));
+      const slow = scroll(1);
+      await started;
+      expect(await scroll(1)).toBe(true);
+      release();
+      expect(await slow).toBe(false);
+      await afterPaint();
+      expect(changes).toEqual([last]);
+      expect(image.getPath()).toBe(last);
+      expect(view.refs.imagePositionInput.value).toBe("3");
+    });
+
+    it("follows a reordered listing and leaves the pending last image loading at the boundary", async () => {
+      const cycle = lumine.config.get("image-editor.scrollCycle");
+      lumine.config.set("image-editor.scrollCycle", false);
+      try {
+        const slow = scroll(1);
+        await started;
+        service.change([original, last, copy]);
+        await scroll(1);
+        expect(image.getPath()).toBe(original);
+        release();
+        expect(await slow).toBe(true);
+        expect(image.getPath()).toBe(copy);
+      } finally {
+        lumine.config.set("image-editor.scrollCycle", cycle);
+      }
+    });
+
+    it("cancels a reversed step without reloading the displayed file or losing its zoom", async () => {
+      view.disableAutoZoom();
+      view.zoom = 2;
+      view.updateTransform({ immediate: true });
+      const originalFile = image.file;
+      const source = spyOn(view, "setImageSource").and.callThrough();
+      const slow = scroll(1);
+      await started;
+      await scroll(-1);
+      release();
+      expect(await slow).toBe(false);
+      expect(source).not.toHaveBeenCalled();
+      expect(image.file).toBe(originalFile);
+      expect(view.zoom).toBe(2);
+      expect(view.refs.loadingSpinner.classList.contains("visible")).toBe(false);
+    });
+  });
+
   describe("navigation in visible panes", () => {
     const next = "image-editor:next-images-in-visible-panes";
     const previous = "image-editor:previous-images-in-visible-panes";
