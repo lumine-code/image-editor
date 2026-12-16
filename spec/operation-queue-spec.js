@@ -109,6 +109,150 @@ describe("image editor operation queue", () => {
     return lumine.commands.dispatch(view.element, command);
   }
 
+  function holdNextBlobDecode(view, onDisplay) {
+    const prototype = view.window.HTMLImageElement.prototype;
+    const decode = prototype.decode;
+    const started = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    let held = false;
+    spyOn(prototype, "decode").and.callFake(async function () {
+      if (this === view.refs.image) onDisplay?.();
+      if (!held && this.src.startsWith("blob:")) {
+        held = true;
+        started.resolve(this);
+        await gate.promise;
+      }
+      return decode.call(this);
+    });
+    return { started: started.promise, release: gate.resolve, fail: gate.reject };
+  }
+
+  function afterPaint() {
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+
+  for (const auto of [true, false]) {
+    it(`presents a crop and its ${auto ? "automatic" : "manual"} transform together`, async () => {
+      const view = await openSample();
+      const image = view.refs.image;
+      view.element.style.cssText = "position:absolute;width:60px;height:50px;top:0;left:0";
+      await afterPaint();
+      if (auto) view.zoomToFit({ immediate: true });
+      else {
+        view.disableAutoZoom();
+        view.zoom = 2;
+        view.translateX = -40;
+        view.translateY = -20;
+        view.updateTransform({ immediate: true });
+      }
+      view.selectionStartImg = { x: 25, y: 12 };
+      view.selectionEndImg = { x: 105, y: 52 };
+      view.setSelectionVisibility(true);
+      view.updateSelectionBox();
+      const previous = image.src;
+      const previousTransform = image.style.transform;
+      let swap;
+      const gate = holdNextBlobDecode(view, () => {
+        swap = {
+          transform: new DOMMatrix(image.style.transform),
+          selection: view.selectionVisible,
+          pending: view.transformFrame.pending,
+        };
+      });
+      const cropping = view.cropToSelection();
+      try {
+        const decoding = await gate.started;
+        expect(decoding.isConnected).toBeFalse();
+        await afterPaint();
+        expect(image.src).toBe(previous);
+        expect(image.style.transform).toBe(previousTransform);
+        expect(view.selectionVisible).toBeTrue();
+        expect(view.historyManager.length).toBe(0);
+      } finally {
+        gate.release();
+        await cropping;
+      }
+      const { transform, selection, pending } = swap;
+      expect(selection).toBeFalse();
+      expect(pending).toBeFalse();
+      expect(transform.a).toBe(auto ? 0.75 : 2);
+      expect(transform.e).toBe(auto ? 0 : 10);
+      expect(transform.f).toBe(auto ? 10 : 4);
+      expect(image.naturalWidth).toBe(80);
+      expect(image.naturalHeight).toBe(40);
+      await view.undo();
+      expect(image.style.transform).toBe(previousTransform);
+      await view.redo();
+      expect(new DOMMatrix(image.style.transform).toString()).toBe(transform.toString());
+    });
+  }
+
+  for (const cancel of [true, false]) {
+    it(`keeps the original and releases the crop URL if decoding ${cancel ? "is cancelled" : "fails"}`, async () => {
+      const view = await openSample();
+      selectCrop(view);
+      const previous = view.refs.image.src;
+      const revision = view.editor.document.pixelRevision;
+      const revoke = spyOn(URL, "revokeObjectURL").and.callThrough();
+      const report = spyOn(lumine.notifications, "addError");
+      const gate = holdNextBlobDecode(view);
+      const cropping = view.cropToSelection();
+      const decoding = await gate.started;
+      const url = decoding.src;
+      if (cancel) {
+        view.refs.operationCancelButton.click();
+        gate.release();
+      } else gate.fail(new Error("Could not decode crop"));
+      await cropping;
+      expect(report).toHaveBeenCalledTimes(cancel ? 0 : 1);
+      expect(view.refs.image.src).toBe(previous);
+      expect(view.selectionVisible).toBeTrue();
+      expect(view.editor.document.pixelRevision).toBe(revision);
+      expect(view.historyManager.length).toBe(0);
+      expect(revoke).toHaveBeenCalledWith(url);
+    });
+  }
+
+  it("keeps the cropped view and history cursor when an undo frame cannot decode", async () => {
+    const view = await openSample();
+    selectCrop(view);
+    await view.cropToSelection();
+    const previous = view.refs.image.src;
+    const entry = view.historyManager.getCurrentState();
+    const report = spyOn(lumine.notifications, "addError");
+    const gate = holdNextBlobDecode(view);
+    const undoing = view.undo();
+    await gate.started;
+    gate.fail(new Error("Could not decode undo frame"));
+    await undoing;
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(view.refs.image.src).toBe(previous);
+    expect(view.historyManager.getCurrentState()).toBe(entry);
+    expect(view.editor.document.pixelHeight).toBe(cropHeight);
+    await view.undo();
+    expect(view.refs.image.naturalHeight).toBe(sourceHeight);
+  });
+
+  it("discards a superseded preview even if its decode finishes last", async () => {
+    const view = await openSample();
+    const gate = holdNextBlobDecode(view);
+    const revoke = spyOn(URL, "revokeObjectURL").and.callThrough();
+    const first = view.commitCanvas(sample(), { recordHistory: false });
+    const decoding = await gate.started;
+    const second = sample();
+    second.height = cropHeight;
+    try {
+      await view.commitCanvas(second, { recordHistory: false });
+    } finally {
+      gate.release();
+      await first;
+    }
+    expect(view.refs.image.naturalHeight).toBe(cropHeight);
+    expect(revoke).toHaveBeenCalledWith(decoding.src);
+    expect(revoke).not.toHaveBeenCalledWith(view.refs.image.src);
+    expect(view.historyManager.length).toBe(0);
+  });
+
   it("runs Auto Select With Border after the crop replaces the displayed pixels", async () => {
     const view = await openSample();
     selectCrop(view);

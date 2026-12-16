@@ -293,23 +293,20 @@ describe("image-editor pending reuse", () => {
         });
     });
     const release = jasmine.createSpy("releaseCanvas");
-    const onLoad = jasmine.createSpy("onLoad");
-    view.commitCanvas(canvas, {
+    const preview = view.commitCanvas(canvas, {
       recordHistory: false,
-      spinner: false,
       releaseCanvas: release,
-      onLoad,
     });
 
     await lumine.workspace.open(otherPath, { pending: true });
     const imageUrl = view.refs.image.src;
     await encode();
+    await preview;
 
     expect(item.getPath()).toBe(otherPath);
     expect(view.refs.image.src).toBe(imageUrl);
     expect(view.historyManager.length).toBe(0);
     expect(release).toHaveBeenCalledTimes(1);
-    expect(onLoad).not.toHaveBeenCalled();
   });
 
   it("waits for a cancelled edit encode before replacing the image", async () => {
