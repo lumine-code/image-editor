@@ -680,10 +680,10 @@ describe("image-editor", () => {
       // Six of the edit paths never gave their canvases back, so the pool was
       // always empty and every operation allocated afresh.
       view.historyManager.needsInitialSave = false;
-      view.flipHorizontal();
-      await pollUntil(() => view.historyManager.length === 1);
-      await view.historyManager.getCurrentState().ready;
+      await view.flipHorizontal();
 
+      expect(view.historyManager.length).toBe(1);
+      expect(view.historyManager.getCurrentState().settled).toBeTrue();
       expect(view.canvasPool.pool.length).toBeGreaterThan(0);
     });
 
