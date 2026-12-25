@@ -56,7 +56,7 @@
     }
   },
   "dependencies": {
-    "@lumine-code/etch": "github:lumine-code/etch#f91745085c9c18df40f9c4786693fcef2c469916",
+    "@lumine-code/etch": "github:lumine-code/etch#f1e94156bceb159358b529b9c879aa8f0c3bed78",
     "@tesseract.js-data/osd": "1.0.0",
     "tesseract.js": "7.0.0"
   },
