@@ -116,10 +116,7 @@ describe("image-editor folder opening in Launcher", () => {
     mocks.method(extra, "show", async () => {});
     mocks.method(extra, "focus", async () => {});
     await openFolder("launcher:open-in-detached-window");
-    assert.deepEqual(
-      lumine.workspace.openEditorWindow.mock.calls.map((call) => call.arguments),
-      [[{ show: false }]],
-    );
+    assert.deepEqual(globalThis.callArgs(lumine.workspace.openEditorWindow), [[{ show: false }]]);
     return extra;
   }
 

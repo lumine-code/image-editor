@@ -393,11 +393,7 @@ describe("image-editor", () => {
       assert.equal(editor.getDataUrl(), DATA_URL);
       assert.equal(editor.getFileState(), "modified");
       assert.equal(lumine.workspace.getActivePaneItem(), editor);
-      assert.ok(
-        open.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [editor]),
-        ),
-      );
+      globalThis.assertCalledWith(open, editor);
     });
 
     it("opens the PNG in the requested pane and keeps the accepted image alive", async () => {
@@ -459,14 +455,7 @@ describe("image-editor", () => {
 
       assert.equal(editor instanceof ImageEditor, true);
       assert.equal(editor.getPath(), samplePath);
-      assert.ok(
-        open.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [
-            samplePath,
-            { opener: "image-editor" },
-          ]),
-        ),
-      );
+      globalThis.assertCalledWith(open, samplePath, { opener: "image-editor" });
     });
   });
 
@@ -508,16 +497,8 @@ describe("image-editor", () => {
 
       await adapter.navigateTo(item, { filePath: otherPath });
 
-      assert.ok(
-        open.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [item, { searchAllPanes: true }]),
-        ),
-      );
-      assert.ok(
-        navigate.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [otherPath]),
-        ),
-      );
+      globalThis.assertCalledWith(open, item, { searchAllPanes: true });
+      globalThis.assertCalledWith(navigate, otherPath);
       assert.ok(focus.mock.callCount() > 0);
     });
   });
@@ -834,7 +815,7 @@ describe("image-editor", () => {
       }
     });
 
-    it("clears the spinner when a filter refuses a read-only image", async () => {
+    it("clears the spinner when a filter refuses a read-only image", () => {
       assert.equal(view.refs.loadingSpinner.classList.contains("visible"), false);
       view.readOnly = true;
 
@@ -861,7 +842,7 @@ describe("image-editor", () => {
       assert.equal(view.historyManager.getCurrentState().imageWidth, 2);
     });
 
-    it("checks the image is loaded on every filter, not four of ten", async () => {
+    it("checks the image is loaded on every filter, not four of ten", () => {
       view.loaded = false;
       const before = view.historyManager.length;
 

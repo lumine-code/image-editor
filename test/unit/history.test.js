@@ -135,7 +135,7 @@ describe("releasing", () => {
     assert.ok((await history.blobFor(middle)) instanceof Blob);
   });
 
-  it("drops everything on reset and on dispose", async () => {
+  it("drops everything on reset and on dispose", () => {
     for (const method of ["reset", "dispose"]) {
       const history = new HistoryManager();
       const entries = [];

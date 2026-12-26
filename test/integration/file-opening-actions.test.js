@@ -123,10 +123,7 @@ describe("image-editor shared file opening actions", () => {
     const choose = t.mock.fn();
     leases.add(lumine.packages.serviceHub.provide("launcher", "1.0.0", { open: choose }));
     assert.equal((await click({ altKey: true })).status, "success");
-    assert.deepEqual(
-      choose.mock.calls.map((call) => call.arguments),
-      [[{ path: targetPath, pane }]],
-    );
+    assert.deepEqual(globalThis.callArgs(choose), [[{ path: targetPath, pane }]]);
   });
 
   it("uses the remaining Launcher provider without recreating the folder picker", async (t) => {
@@ -143,18 +140,12 @@ describe("image-editor shared file opening actions", () => {
 
     firstLease.dispose();
     await picker.performFileAction(row, "with");
-    assert.deepEqual(
-      next.mock.calls.map((call) => call.arguments),
-      [[{ path: targetPath, pane }]],
-    );
+    assert.deepEqual(globalThis.callArgs(next), [[{ path: targetPath, pane }]]);
     assert.equal(first.mock.callCount(), 0);
 
     nextLease.dispose();
     await picker.performFileAction(row, "with");
-    assert.deepEqual(
-      first.mock.calls.map((call) => call.arguments),
-      [[{ path: targetPath, pane }]],
-    );
+    assert.deepEqual(globalThis.callArgs(first), [[{ path: targetPath, pane }]]);
 
     duplicateLease.dispose();
     await assert.rejects(picker.performFileAction(row, "with"), {
@@ -171,14 +162,8 @@ describe("image-editor shared file opening actions", () => {
     await item.view.showFileList();
     await picker.selectList.selectItem(picker.rows.find((row) => row.filePath === targetPath));
     assert.equal((await click({ altKey: true, shiftKey: true })).status, "success");
-    assert.deepEqual(
-      open.mock.calls.map((call) => call.arguments),
-      [[targetPath]],
-    );
-    assert.deepEqual(
-      show.mock.calls.map((call) => call.arguments),
-      [[targetPath]],
-    );
+    assert.deepEqual(globalThis.callArgs(open), [[targetPath]]);
+    assert.deepEqual(globalThis.callArgs(show), [[targetPath]]);
     assert.equal(workspaceOpen.mock.callCount(), 0);
     assert.equal(pane.getActiveItem(), item);
     assert.equal(pane.getPendingItem(), item);
@@ -202,18 +187,12 @@ describe("image-editor shared file opening actions", () => {
     firstLease.dispose();
     const row = picker.selectList.getSelectedItem();
     await picker.performFileAction(row, "external");
-    assert.deepEqual(
-      next.mock.calls.map((call) => call.arguments),
-      [[targetPath]],
-    );
+    assert.deepEqual(globalThis.callArgs(next), [[targetPath]]);
     assert.equal(first.mock.callCount(), 0);
 
     nextLease.dispose();
     await picker.performFileAction(row, "show");
-    assert.deepEqual(
-      first.mock.calls.map((call) => call.arguments),
-      [[targetPath]],
-    );
+    assert.deepEqual(globalThis.callArgs(first), [[targetPath]]);
 
     duplicateLease.dispose();
     for (const command of [

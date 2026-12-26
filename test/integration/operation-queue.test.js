@@ -213,11 +213,7 @@ describe("image editor operation queue", () => {
       assert.equal(view.selectionVisible, true);
       assert.equal(view.editor.document.pixelRevision, revision);
       assert.equal(view.historyManager.length, 0);
-      assert.ok(
-        revoke.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [url]),
-        ),
-      );
+      globalThis.assertCalledWith(revoke, url);
     });
   }
 
@@ -256,11 +252,7 @@ describe("image editor operation queue", () => {
       await first;
     }
     assert.equal(view.refs.image.naturalHeight, cropHeight);
-    assert.ok(
-      revoke.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [decoding.src]),
-      ),
-    );
+    globalThis.assertCalledWith(revoke, decoding.src);
     assert.ok(
       !revoke.mock.calls.some((call) =>
         require("node:util").isDeepStrictEqual(call.arguments, [view.refs.image.src]),
@@ -452,7 +444,7 @@ describe("image editor operation queue", () => {
     await Promise.all([cropping, saving]);
 
     assert.equal(
-      writeFile.mock.calls.map((call) => call.arguments).some(([target]) => target === filePath),
+      globalThis.callArgs(writeFile).some(([target]) => target === filePath),
       false,
     );
     assert.equal((await fs.promises.readFile(filePath)).equals(original), true);

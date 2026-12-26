@@ -34,11 +34,7 @@ describe("Image Editor status action menu", () => {
     assert.equal(properties.mock.callCount(), 0);
     element.click();
     assert.equal(properties.mock.callCount(), 1);
-    assert.ok(
-      properties.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [image, { focus: true }]),
-      ),
-    );
+    globalThis.assertCalledWith(properties, image, { focus: true });
     await lumine.commands.dispatch(element, menu[0].command);
     assert.equal(properties.mock.callCount(), 2);
   });

@@ -306,8 +306,8 @@ describe("image editor Save As", () => {
 
     assert.equal(showDialog.mock.callCount(), 1);
     assert.equal(showDialog.mock.calls.at(-1).arguments[0].defaultPath, original);
-    const writtenPaths = writeFile.mock.calls
-      .map((call) => call.arguments)
+    const writtenPaths = globalThis
+      .callArgs(writeFile)
       .map(([target]) => target)
       .filter((target) => target === original || target === destination);
     assert.deepEqual(writtenPaths, [original, destination]);

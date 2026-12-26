@@ -546,7 +546,7 @@ describe("image-editor pending reuse", () => {
     assert.equal(view.refs.loadingSpinner.classList.contains("visible"), false);
   });
 
-  it("publishes URI changes when the existing file is relocated", async () => {
+  it("publishes URI changes when the existing file is relocated", () => {
     const changes = [];
     item.onDidChangeURI((event) => changes.push(event));
     item.setPath(otherPath);

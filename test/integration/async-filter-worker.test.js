@@ -75,10 +75,7 @@ describe("image filter worker in Chromium", () => {
     controller.abort(new Error("Chromium messageerror did not reject the request"));
     assert.equal(await settling, "Unable to read the image filter worker result");
     assert.equal(terminate.mock.callCount(), 1);
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[url]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[url]]);
     assert.equal(worker.dispatchEvent(new Event("error", { cancelable: true })), true);
   });
 
@@ -97,10 +94,7 @@ describe("image filter worker in Chromium", () => {
     worker.dispatchEvent(new MessageEvent("messageerror"));
     worker.dispatchEvent(new MessageEvent("message", { data: new Uint8ClampedArray(16) }));
     assert.equal(terminate.mock.callCount(), 1);
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[url]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[url]]);
   });
 
   it("stops the worker and releases the canvas when the last document owner closes", async (t) => {
@@ -131,7 +125,7 @@ describe("image filter worker in Chromium", () => {
     );
     assert.equal(terminate.mock.callCount(), 1);
     assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments).filter(([revoked]) => revoked === url),
+      globalThis.callArgs(revoke).filter(([revoked]) => revoked === url),
       [[url]],
     );
   });
@@ -176,7 +170,7 @@ describe("image filter worker in Chromium", () => {
     );
     assert.equal(request.terminate.mock.callCount(), 1);
     assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments).filter(([url]) => url === request.url),
+      globalThis.callArgs(revoke).filter(([url]) => url === request.url),
       [[request.url]],
     );
   });

@@ -71,10 +71,7 @@ describe("image metadata", () => {
     firstLease.dispose();
     await main.showMetadata(image);
     assert.equal(first.showForItem.mock.callCount(), 0);
-    assert.deepEqual(
-      second.showForItem.mock.calls.map((call) => call.arguments),
-      [[image, { focus: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(second.showForItem), [[image, { focus: true }]]);
     secondLease.dispose();
     assert.equal(lumine.commands.canDispatch(image.element, "image-editor:show-properties"), false);
   });

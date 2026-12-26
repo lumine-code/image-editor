@@ -189,12 +189,9 @@ describe("image-editor folder list", () => {
 
     view.showFileList();
 
-    assert.ok(
-      lumine.notifications.addWarning.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [
-          "Save this image before browsing its folder.",
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      lumine.notifications.addWarning,
+      "Save this image before browsing its folder.",
     );
     assert.equal(view.fileListView, undefined);
   });

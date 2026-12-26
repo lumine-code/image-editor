@@ -179,11 +179,7 @@ describe("image-editor tree directory navigation", () => {
       files: [last, original, copy],
       currentIndex: 1,
     });
-    assert.ok(
-      service.listFiles.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [directory]),
-      ),
-    );
+    globalThis.assertCalledWith(service.listFiles, directory);
     assert.equal(service.watchDirectory.mock.calls.at(-1).arguments[0], directory);
     assert.equal(typeof service.watchDirectory.mock.calls.at(-1).arguments[1], "function");
 

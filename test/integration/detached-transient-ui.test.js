@@ -33,10 +33,7 @@ describe("Image transient UI across presentation windows", () => {
     const slider = dialog.querySelector("input[type=range]");
     slider.value = "30";
     slider.dispatchEvent(new targetWindow.Event("input", { bubbles: true }));
-    const callback = [
-      ...mainTimer.mock.calls.map((call) => call.arguments),
-      ...timer.mock.calls.map((call) => call.arguments),
-    ]
+    const callback = [...globalThis.callArgs(mainTimer), ...globalThis.callArgs(timer)]
       .filter((args) => args[1] === 150)
       .at(-1)[0];
     assert.ok(timer.mock.callCount() > 0);
@@ -56,11 +53,7 @@ describe("Image transient UI across presentation windows", () => {
     await lumine.workspace.movePaneItem(image, {
       targetPane: extra.getEditorContainer().getActivePane(),
     });
-    assert.ok(
-      cancel.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [handle]),
-      ),
-    );
+    globalThis.assertCalledWith(cancel, handle);
     const timer = t.mock.method(extra.getDOMWindow(), "setTimeout");
     view.showBoundaryOverlay("right");
     assert.ok(timer.mock.callCount() > 0);
@@ -139,11 +132,7 @@ describe("Image transient UI across presentation windows", () => {
       targetPane: extra.getEditorContainer().getActivePane(),
     });
     assert.equal(pendingImage.onload, null);
-    assert.ok(
-      pendingImage.removeAttribute.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, ["src"]),
-      ),
-    );
+    globalThis.assertCalledWith(pendingImage.removeAttribute, "src");
     oldLoad();
     assert.equal(commit.mock.callCount(), 0);
   });

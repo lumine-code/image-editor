@@ -101,9 +101,7 @@ describe("image presentation windows", () => {
     view.translateX += 27;
     view.updateTransform();
     const state = view.prepareWindowChange();
-    assert.ok(
-      cancel.mock.calls.some((call) => require("node:util").isDeepStrictEqual(call.arguments, [0])),
-    );
+    globalThis.assertCalledWith(cancel, 0);
     view.cancelWindowChange({ state });
     frames[0](100);
     assert.equal(view.renderedTransform, previous);
@@ -201,10 +199,7 @@ describe("image presentation windows", () => {
     const lease = main.consumeMetadata({ showForItem });
     try {
       extra.getElement().querySelector(".status-image").click();
-      assert.deepEqual(
-        showForItem.mock.calls.map((call) => call.arguments),
-        [[image, { focus: true }]],
-      );
+      assert.deepEqual(globalThis.callArgs(showForItem), [[image, { focus: true }]]);
       assert.equal(
         showForItem.mock.calls.at(-1).arguments[0].element.ownerDocument,
         extra.getDocument(),
