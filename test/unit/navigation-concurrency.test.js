@@ -8,19 +8,11 @@ const ImageNavigator = require("../../lib/navigation");
 const directory = path.join(os.tmpdir(), "image-editor-navigation-concurrency");
 const file = (name, parent = directory) => path.join(parent, name);
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((finish) => {
-    resolve = finish;
-  });
-  return { promise, resolve };
-}
-
 describe("concurrent directory listings", () => {
   it("shares watcher readiness and the listing while locating each requested path", async () => {
-    const ready = deferred();
-    const listed = deferred();
-    const started = deferred();
+    const ready = Promise.withResolvers();
+    const listed = Promise.withResolvers();
+    const started = Promise.withResolvers();
     let reads = 0;
     let watches = 0;
     const navigator = new ImageNavigator({
@@ -66,7 +58,7 @@ describe("concurrent directory listings", () => {
     const replies = [];
     const navigator = new ImageNavigator({
       listDirectoryFiles() {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         replies.push(reply);
         return reply.promise;
       },
@@ -95,7 +87,7 @@ describe("concurrent directory listings", () => {
     const replies = [];
     const navigator = new ImageNavigator({
       listDirectoryFiles() {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         replies.push(reply);
         return reply.promise;
       },
@@ -120,7 +112,7 @@ describe("concurrent directory listings", () => {
     const replies = new Map();
     const navigator = new ImageNavigator({
       listDirectoryFiles(parent) {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         replies.set(parent, reply);
         return reply.promise;
       },
@@ -142,7 +134,7 @@ describe("concurrent directory listings", () => {
   });
 
   it("clears an in-flight listing when the current path disappears", async () => {
-    const reply = deferred();
+    const reply = Promise.withResolvers();
     const navigator = new ImageNavigator({ listDirectoryFiles: () => reply.promise });
     const listing = navigator.getFileList(file("image.png"));
 
@@ -180,8 +172,8 @@ describe("concurrent directory listings", () => {
   });
 
   it("shares an unavailable watcher's pending read but reads again after it settles", async () => {
-    const started = deferred();
-    const reply = deferred();
+    const started = Promise.withResolvers();
+    const reply = Promise.withResolvers();
     let reads = 0;
     const navigator = new ImageNavigator({
       watchDirectory: () => null,
