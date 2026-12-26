@@ -64,7 +64,7 @@ jobs:
         run: npm pack --dry-run
 
   integration:
-    # Run the Jasmine spec suite inside a real Lumine build; the specs exercise
+    # Run the editor integration tests inside a real Lumine build; the specs exercise
     # the editor runtime (text editors, modal panels, and command dispatch).
     name: Lumine integration specs on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -77,7 +77,6 @@ jobs:
       run:
         shell: bash
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true"
       HOME: ${{ github.workspace }}/image-editor-spec-home
       USERPROFILE: ${{ github.workspace }}/image-editor-spec-home
@@ -140,7 +139,8 @@ jobs:
         timeout-minutes: 20
         run: |
           ln -s "$GITHUB_WORKSPACE/image-editor/node_modules" "$GITHUB_WORKSPACE/image-editor-original/node_modules"
-          cp ../image-editor/spec/native-path-ownership-spec.js ../image-editor-original/spec/
+          mkdir -p ../image-editor-original/test/integration
+          cp ../image-editor/test/integration/native-path-ownership.test.js ../image-editor-original/test/integration/
           # Adapt only the control's registration to the current file-opener
           # contract; its native path and navigation implementations stay intact.
           node <<'NODE'
@@ -171,23 +171,29 @@ jobs:
           # explicitly so xvfb-run never owns a temporary directory to remove.
           touch "$RUNNER_TEMP/image-original.xauthority"
           set +e
-          TMPDIR="$RUNNER_TEMP" xvfb-run --auto-servernum --auth-file "$RUNNER_TEMP/image-original.xauthority" env TMPDIR="$TEMP" npm start -- --test ../image-editor-original/spec/native-path-ownership-spec.js > "$RUNNER_TEMP/image-original.log" 2>&1
+          TMPDIR="$RUNNER_TEMP" xvfb-run --auto-servernum --auth-file "$RUNNER_TEMP/image-original.xauthority" env TMPDIR="$TEMP" node script/test-renderer.js ../image-editor-original/test/integration/native-path-ownership.test.js > "$RUNNER_TEMP/image-original.log" 2>&1
           original_status=$?
           set -e
           cat "$RUNNER_TEMP/image-original.log"
           test "$original_status" -eq 1
-          grep -E '[0-9]+ specs, 2 failures' "$RUNNER_TEMP/image-original.log"
-          if grep '\[FAIL\]' "$RUNNER_TEMP/image-original.log" | grep -Ev '^image native path ownership '; then
-            echo "Unexpected original image-runtime failure"
-            exit 1
-          fi
-      - name: Run the Jasmine spec suite
+          node - "$RUNNER_TEMP/image-original.log" <<'NODE'
+          const assert = require("node:assert/strict");
+          const lines = require("node:fs").readFileSync(process.argv[2], "utf8").split(/\r?\n/);
+          const summary = JSON.parse(lines.find(line => line.startsWith('{"tests":')));
+          assert.equal(summary.tests, 3);
+          assert.equal(summary.failed, 2);
+          assert.equal(summary.passed, 1);
+          assert(lines.includes("FAIL navigates between two actual case-distinct image files"));
+          assert(lines.includes("FAIL resolves a native case alias without reloading the same listed file"));
+          assert(lines.includes("PASS keeps ordinary native folder navigation"));
+          NODE
+      - name: Run the editor integration tests
         working-directory: lumine
         timeout-minutes: 20
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             touch "$RUNNER_TEMP/image-current.xauthority"
-            TMPDIR="$RUNNER_TEMP" xvfb-run --auto-servernum --auth-file "$RUNNER_TEMP/image-current.xauthority" env TMPDIR="$TEMP" npm start -- --test ../image-editor/spec
+            TMPDIR="$RUNNER_TEMP" xvfb-run --auto-servernum --auth-file "$RUNNER_TEMP/image-current.xauthority" env TMPDIR="$TEMP" node script/test-renderer.js ../image-editor/test/integration
           else
-            npm start -- --test ../image-editor/spec
+            node script/test-renderer.js ../image-editor/test/integration
           fi

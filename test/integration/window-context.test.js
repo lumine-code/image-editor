@@ -1,0 +1,274 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { Disposable } = require("lumine");
+
+describe("image presentation windows", () => {
+  let image;
+  beforeEach(async () => {
+    window.attachToDOM(lumine.workspace.getElement());
+    await lumine.packages.activatePackage("status-bar");
+    await lumine.packages.activatePackage("image-editor");
+    image = await lumine.workspace.open(path.join(__dirname, "../../spec", "fixtures/sample.png"));
+    await conditionPromise(() => image.view.loaded);
+  });
+  afterEach(async () => {
+    await lumine.workspace.discardEditorWindows();
+  });
+
+  function expectFitted(view) {
+    const container = view.refs.imageContainer;
+    const zoom = Math.min(
+      container.offsetWidth / view.refs.image.naturalWidth,
+      container.offsetHeight / view.refs.image.naturalHeight,
+    );
+    const transform = new view.window.DOMMatrix(
+      view.window.getComputedStyle(view.refs.image).transform,
+    );
+    assert.ok(Math.abs(transform.a - zoom) < 0.5 * 10 ** -4);
+    assert.ok(
+      Math.abs(transform.e - (container.offsetWidth - view.refs.image.naturalWidth * zoom) / 2) <
+        0.5 * 10 ** -3,
+    );
+    assert.ok(
+      Math.abs(transform.f - (container.offsetHeight - view.refs.image.naturalHeight * zoom) / 2) <
+        0.5 * 10 ** -3,
+    );
+  }
+
+  it("finishes a deferred filter after its source window is attached and closed", async (t) => {
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    const view = image.view;
+    const frames = [];
+    t.mock.method(extra.getDOMWindow(), "requestAnimationFrame", (callback) =>
+      frames.push(callback),
+    );
+    t.mock.method(extra.getDOMWindow(), "cancelAnimationFrame", () => {});
+    const apply = t.mock.fn();
+    view.runFilterOperation({ apply, defer: true });
+    assert.equal(view.filterInProgress, true);
+    frames.shift()();
+    const lateFrame = frames.shift();
+    await lumine.workspace.attachWindow(extra);
+    lateFrame();
+    await conditionPromise(() => apply.mock.callCount() === 1);
+    assert.equal(view.filterInProgress, false);
+    assert.equal(view.deferredFilterRun, null);
+  });
+
+  it("animates zoom using the clock of the image's current window", async (t) => {
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    const view = image.view;
+    const domWindow = extra.getDOMWindow();
+    view.element.style.height = "300px";
+    view.disableAutoZoom();
+    view.zoom = 1;
+    view.updateTransform({ immediate: true });
+    const frames = [];
+    t.mock.method(window.performance, "now", () => 20000);
+    t.mock.method(domWindow.performance, "now", () => 100);
+    t.mock.method(domWindow, "requestAnimationFrame", (callback) => frames.push(callback));
+    t.mock.method(domWindow, "cancelAnimationFrame", () => {});
+    const render = t.mock.method(view, "_renderTransform");
+    const controls = t.mock.method(view, "_syncZoomControls");
+    view.zoom = 1.5;
+    view.updateTransform();
+    view.zoom = 2;
+    view.updateTransformSmooth(120);
+    assert.equal(frames.length, 1);
+    frames[0](99);
+    const transform = () => new domWindow.DOMMatrix(view.refs.image.style.transform);
+    assert.equal(transform().a, 1);
+    assert.equal(render.mock.callCount(), 0);
+    frames[1](160);
+    assert.ok(transform().a > 1);
+    assert.ok(transform().a < 2);
+    frames[2](220);
+    assert.equal(transform().a, 2);
+    assert.equal(render.mock.callCount(), 2);
+    assert.equal(controls.mock.callCount(), 1);
+    assert.equal(view.transformFrame.pending, false);
+  });
+
+  it("resumes a pending transform after a cancelled transfer and ignores the old frame", (t) => {
+    const view = image.view;
+    view.disableAutoZoom();
+    view.updateTransform({ immediate: true });
+    const previous = view.renderedTransform;
+    const frames = [];
+    t.mock.method(view.window, "requestAnimationFrame", (callback) => frames.push(callback) - 1);
+    const cancel = t.mock.method(view.window, "cancelAnimationFrame", () => {});
+    view.translateX += 27;
+    view.updateTransform();
+    const state = view.prepareWindowChange();
+    assert.ok(
+      cancel.mock.calls.some((call) => require("node:util").isDeepStrictEqual(call.arguments, [0])),
+    );
+    view.cancelWindowChange({ state });
+    frames[0](100);
+    assert.equal(view.renderedTransform, previous);
+    assert.equal(view.transformFrame.pending, true);
+    frames[1](116);
+    assert.equal(view.renderedTransform.translateX, view.translateX);
+    assert.equal(view.transformFrame.pending, false);
+  });
+
+  it("fits resized image bounds before paint, without waiting for another animation frame", async () => {
+    lumine.config.set("image-editor.autoZoomLimit", false);
+    const view = image.view;
+    view.element.style.height = "300px";
+    const container = view.refs.imageContainer;
+    Object.assign(container.style, { flex: "none", width: "160px", height: "100px" });
+    view.zoomToFit();
+    await conditionPromise(() => view.renderedTransform?.zoom === 50);
+    const resized = new Promise((resolve) => {
+      const observer = new ResizeObserver(() => {
+        if (container.offsetWidth !== 80) return;
+        expectFitted(view);
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(container);
+    });
+    container.style.width = "80px";
+    await resized;
+  });
+
+  it("fits the adopted image to its attached pane before the transfer completes", async () => {
+    lumine.config.set("image-editor.autoZoomLimit", false);
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    const view = image.view;
+    view.element.style.height = "300px";
+    Object.assign(view.refs.imageContainer.style, {
+      flex: "none",
+      width: "160px",
+      height: "100px",
+    });
+    await conditionPromise(() => view.renderedTransform?.zoom === 50);
+    view.refs.imageContainer.style.width = "80px";
+    await lumine.workspace.attachWindow(extra);
+    assert.equal(view.document, document);
+    expectFitted(view);
+  });
+
+  it("keeps a manual viewport, including a pending pan, when its pane is attached", async () => {
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    const view = image.view;
+    view.disableAutoZoom();
+    view.zoom = 2;
+    view.translateX = 17;
+    view.translateY = 23;
+    view.updateTransform();
+    await lumine.workspace.attachWindow(extra);
+    const transform = new DOMMatrix(getComputedStyle(view.refs.image).transform);
+    assert.equal(view.auto, false);
+    assert.equal(transform.a, 2);
+    assert.equal(transform.e, 17);
+    assert.equal(transform.f, 23);
+  });
+
+  it("keeps the same pixels, view and document while rebinding pointer input to its new window", async (t) => {
+    const view = image.view;
+    const element = lumine.views.getView(image);
+    const document = image.document;
+    const pixels = view.refs.image.naturalWidth;
+    const move = t.mock.method(view.mouseHandler, "handleMouseMove", () => {});
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    assert.equal(image.view, view);
+    assert.equal(image.document, document);
+    assert.equal(view.refs.image.naturalWidth, pixels);
+    extra
+      .getDocument()
+      .body.dispatchEvent(new (extra.getDOMWindow().MouseEvent)("mousemove", { bubbles: true }));
+    assert.equal(move.mock.callCount(), 1);
+    window.document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    assert.equal(move.mock.callCount(), 1);
+    assert.equal(element.ownerDocument, extra.getDocument());
+    await lumine.workspace.attachWindow(extra);
+    window.document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    assert.equal(move.mock.callCount(), 2);
+  });
+
+  it("routes a detached image's status action through the metadata service", async (t) => {
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    await conditionPromise(() =>
+      extra.getElement().querySelector(".status-image")?.textContent.includes("2x2"),
+    );
+    const mainTile = lumine.workspace.getMainWindow().getElement().querySelector(".status-image");
+    assert.equal(mainTile.style.display, "none");
+    const showForItem = t.mock.fn(async () => {});
+    const main = lumine.packages.getActivePackage("image-editor").mainModule;
+    const lease = main.consumeMetadata({ showForItem });
+    try {
+      extra.getElement().querySelector(".status-image").click();
+      assert.deepEqual(
+        showForItem.mock.calls.map((call) => call.arguments),
+        [[image, { focus: true }]],
+      );
+      assert.equal(
+        showForItem.mock.calls.at(-1).arguments[0].element.ownerDocument,
+        extra.getDocument(),
+      );
+    } finally {
+      lease.dispose();
+    }
+  });
+
+  it("steps through the images in the command's own window", async () => {
+    const first = image.getPath();
+    const second = path.join(path.dirname(first), "other.png");
+    const main = lumine.packages.getActivePackage("image-editor").mainModule;
+    const lease = main.consumeTreeViewDirectory({
+      listFiles: async () => [first, second],
+      onDidChange: () => new Disposable(),
+      watchDirectory: () => new Disposable(),
+    });
+    lumine.config.set("image-editor.scrollCycle", true);
+    try {
+      const extra = await lumine.workspace.openEditorWindow({ show: false });
+      const extraImage = await lumine.workspace.open(second, {
+        pane: extra.getEditorContainer().getActivePane(),
+      });
+      await conditionPromise(
+        () =>
+          extraImage.view.loaded && extraImage.view.canStepImage(-1) && image.view.canStepImage(1),
+      );
+
+      await lumine.commands.dispatch(image.element, "image-editor:next-images-in-visible-panes");
+      assert.equal(image.getPath(), second);
+      assert.equal(extraImage.getPath(), second);
+
+      await lumine.commands.dispatch(
+        extraImage.element,
+        "image-editor:previous-images-in-visible-panes",
+      );
+      assert.equal(extraImage.getPath(), first);
+      assert.equal(image.getPath(), second);
+    } finally {
+      lease.dispose();
+    }
+  });
+
+  it("opens Save As in the image's window", async (t) => {
+    const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
+    const dialog = t.mock.method(extra, "showSaveDialog", async () => ({ canceled: true }));
+    const mainDialog = t.mock.method(lumine.window, "showSaveDialog", async () => ({
+      canceled: true,
+    }));
+    assert.equal(await image.saveAs(), false);
+    assert.equal(dialog.mock.callCount(), 1);
+    assert.equal(mainDialog.mock.callCount(), 0);
+  });
+
+  it("does not ask about shared dirty contents when another image view remains", async (t) => {
+    const copy = image.copy();
+    const extra = await lumine.workspace.openEditorWindow({ show: false });
+    extra.getEditorContainer().getActivePane().activateItem(copy);
+    image.setFileState("modified");
+    lumine.config.set("core.promptOnCloseDirtyBuffer", true);
+    const confirm = t.mock.method(extra, "confirm", async () => 1);
+    assert.equal(await extra.close(), true);
+    assert.equal(confirm.mock.callCount(), 0);
+    assert.equal(image.destroyed, false);
+  });
+});

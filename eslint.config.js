@@ -43,24 +43,15 @@ module.exports = [
     },
   },
   {
-    // Jasmine specs run in the editor's test runner with its fake-clock helper.
-    files: ["spec/**", "**/*-spec.js"],
+    files: ["test/integration/**"],
     languageOptions: {
       globals: {
-        ...globals.jasmine,
-        advanceClock: "readonly",
-        // Waiting primitives injected onto `window` by the editor's spec harness.
         conditionPromise: "readonly",
-        emitterEventPromise: "readonly",
+        waitForFrames: "readonly",
         flushMicrotasks: "readonly",
         timeoutPromise: "readonly",
-        waitForFrames: "readonly",
+        emitterEventPromise: "readonly",
       },
-    },
-    rules: {
-      "n/no-missing-require": "off",
-      "n/no-unpublished-require": "off",
-      "n/no-extraneous-require": "off",
     },
   },
   // Must be last: turns off any lint rules that would conflict with Prettier.
