@@ -225,8 +225,9 @@ describe("image-editor pending reuse", () => {
       throw error;
     });
 
-    await assert.rejects(view.loadImageFromNavigation(otherPath, { pending: true }), (error) =>
-      require("node:util").isDeepStrictEqual(error, error),
+    await assert.rejects(
+      view.loadImageFromNavigation(otherPath, { pending: true }),
+      (thrown) => thrown === error,
     );
 
     assert.equal(item.file, oldFile);
