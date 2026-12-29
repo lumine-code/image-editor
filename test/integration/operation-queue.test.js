@@ -280,6 +280,40 @@ describe("image editor operation queue", () => {
     assert.deepEqual(view.getSelectionArea(), croppedContent);
   });
 
+  it("scans large selections in bands and respects cancellation and newer selections", async (t) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1024;
+    const ctx = canvas.getContext("2d");
+    ctx.fillRect(153, 256, 2, 1);
+    ctx.fillRect(931, 817, 1, 1);
+    const view = await ready(await main.openFromDataUrl(canvas.toDataURL(), "Two black marks"));
+    const read = t.mock.method(CanvasRenderingContext2D.prototype, "getImageData");
+    const selecting = view.autoSelect();
+    assert.equal(view.refs.undoButton.disabled, true);
+    assert.equal(view.refs.redoButton.disabled, true);
+    assert.equal(view.editor.document.operationQueue.cancel(), true);
+    await selecting;
+    assert.equal(view.selectionVisible, false);
+    const superseded = view.autoSelect();
+    view.selectionStartImg = { x: 25, y: 30 };
+    view.selectionEndImg = { x: 45, y: 60 };
+    view.setSelectionVisibility(true);
+    await superseded;
+    assert.deepEqual(view.selectionStartImg, { x: 25, y: 30 });
+    assert.deepEqual(view.selectionEndImg, { x: 45, y: 60 });
+    read.mock.resetCalls();
+    await view.autoSelect();
+    assert.deepEqual(view.selectionStartImg, { x: 153, y: 256 });
+    assert.deepEqual(view.selectionEndImg, { x: 932, y: 818 });
+    const reads = read.mock.calls.filter(({ arguments: args }) => args[2] === canvas.width);
+    assert.ok(reads.length > 1);
+    assert.ok(reads.every(({ arguments: args }) => args[3] <= 256));
+    assert.equal(
+      reads.reduce((sum, call) => sum + call.arguments[3], 0),
+      canvas.height,
+    );
+  });
+
   it("waits for shared pixels before selecting in a sibling pane", async () => {
     const source = await openSample();
     const { item } = await lumine.workspace.copyPaneItem(source.editor, {

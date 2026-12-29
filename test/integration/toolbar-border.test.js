@@ -75,6 +75,33 @@ describe("image controls at the top pane boundary", () => {
     assert.equal(getComputedStyle(group).backgroundColor, "rgb(80, 90, 100)");
   });
 
+  it("hides short loads without moving the toolbar or delaying cancellation", async () => {
+    const view = item.view;
+    const { loadingSpinner, operationCancelButton, zoomInput } = view.refs;
+    const left = zoomInput.getBoundingClientRect().left;
+    const gate = Promise.withResolvers();
+    const operation = view.runImageOperation("Wait for image", () => gate.promise);
+    try {
+      assert.equal(operationCancelButton.hidden, false);
+      const delay = loadingSpinner
+        .getAnimations({ subtree: true })
+        .find((animation) => animation.animationName === "image-editor-spinner-delay");
+      assert.ok(delay, "the spinner has a delayed reveal");
+      delay.pause();
+      delay.currentTime = 0;
+      assert.equal(getComputedStyle(loadingSpinner, "::after").opacity, "0");
+      delay.finish();
+      assert.equal(getComputedStyle(loadingSpinner, "::after").opacity, "1");
+      assert.equal(zoomInput.getBoundingClientRect().left, left);
+      operationCancelButton.click();
+      assert.equal(item.document.operationQueue.running.signal.aborted, true);
+    } finally {
+      gate.resolve();
+      await operation;
+    }
+    assert.equal(getComputedStyle(loadingSpinner, "::after").content, "none");
+  });
+
   it("uses the native button font for the image counter and zoom field", () => {
     const view = item.view;
     const elements = [

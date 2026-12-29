@@ -58,6 +58,52 @@ describe("displayed image readiness", () => {
     return view;
   }
 
+  it("uses the asynchronous file size on first presentation without statting again in the view", async (t) => {
+    const fs = require("node:fs");
+    const file = path.join(pack.path, "spec/fixtures/sample.png");
+    const Editor = createRequire(path.join(pack.path, "package.json"))("./lib/editor");
+    item = new Editor(file);
+    await item.file.ready;
+    const size = (await fs.promises.stat(file)).size;
+    const stat = t.mock.method(fs, "statSync");
+    const view = item.view;
+    const syncReads = stat.mock.calls.filter(({ arguments: args }) => args[0] === file);
+    stat.mock.restore();
+    assert.equal(syncReads.length, 0);
+    let presented;
+    subscriptions.push(view.onDidLoad(() => (presented = view.imageSize)));
+    await lumine.workspace.open(item);
+    await conditionPromise(() => view.loaded);
+    assert.equal(presented, size);
+  });
+
+  it("shows a copied manual viewport and selection before display decode settles", async () => {
+    const source = await openFile();
+    source.disableAutoZoom();
+    source.zoom = 3;
+    source.translateX = 53;
+    source.translateY = -9;
+    await source.selectAll();
+    const copy = await item.copy();
+    const view = copy.view;
+    const decoded = holdDisplayDecode(view);
+    try {
+      await lumine.workspace.open(copy);
+      await decoded;
+      assert.equal(view.loaded, false);
+      assert.deepEqual(view.renderedTransform, { zoom: 3, translateX: 53, translateY: -9 });
+      assert.equal(view.selectionVisible, true);
+      assert.equal(view.refs.selectionBox.style.left, "53px");
+      assert.equal(view.refs.selectionBox.style.top, "-9px");
+      releaseDecode();
+      await conditionPromise(() => view.loaded);
+      assert.deepEqual(view.renderedTransform, { zoom: 3, translateX: 53, translateY: -9 });
+    } finally {
+      releaseDecode();
+      copy.destroy();
+    }
+  });
+
   it("waits for the displayed element before reporting readiness or processing commands on first open", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 7;
@@ -111,6 +157,31 @@ describe("displayed image readiness", () => {
     assert.equal(item.getPath(), destination);
     assert.equal(didLoad.mock.callCount(), 1);
     assert.deepEqual(view.selectionEndImg, { x: 2, y: 2 });
+  });
+
+  it("fits a copied image to a resize before display decode settles", async () => {
+    const source = await openFile();
+    source.zoomMode = "fit-width";
+    const copy = await item.copy();
+    const view = copy.view;
+    const decoded = holdDisplayDecode(view);
+    try {
+      view.element.style.cssText = "position:absolute;width:300px;height:300px;top:0;left:0";
+      const container = view.refs.imageContainer;
+      container.style.cssText = "flex:none;width:120px;height:100px";
+      await lumine.workspace.open(copy);
+      await decoded;
+      container.style.width = "60px";
+      await conditionPromise(() => view.renderedTransform.zoom === 30, "fit while decoding");
+      assert.equal(view.loaded, false);
+      assert.equal(view.renderedTransform.translateX, 0);
+      releaseDecode();
+      await conditionPromise(() => view.loaded);
+      assert.equal(view.renderedTransform.zoom, 30);
+    } finally {
+      releaseDecode();
+      copy.destroy();
+    }
   });
 
   it("does not report readiness for a superseded presentation", async () => {

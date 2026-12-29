@@ -138,7 +138,10 @@
         border: 2px solid color-mix(in srgb, var(--accent-indicator-color) 30%, transparent);
         border-top-color: var(--accent-indicator-color);
         border-radius: 50%;
-        animation: spinner-rotate 0.8s linear infinite;
+        /* Keep the slot and the cancel control available immediately. */
+        animation:
+          image-editor-spinner-delay 120ms,
+          spinner-rotate 0.8s linear infinite;
         pointer-events: none;
       }
 
@@ -370,6 +373,13 @@
   }
 }
 
+@keyframes image-editor-spinner-delay {
+  from,
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes spinner-rotate {
   to {
     transform: rotate(360deg);
@@ -528,7 +538,10 @@
 
 /* Respect reduced motion while retaining visible status indicators. */
 @media (prefers-reduced-motion: reduce) {
-  .image-editor .image-controls .loading-spinner-right:is(.visible, .operation-active)::after,
+  .image-editor .image-controls .loading-spinner-right:is(.visible, .operation-active)::after {
+    animation: image-editor-spinner-delay 120ms;
+  }
+
   .image-editor .boundary-overlay.active {
     animation: none;
   }

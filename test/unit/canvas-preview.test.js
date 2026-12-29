@@ -59,6 +59,38 @@ test("pixel adjustments clamp a scaled selection to the source before reading an
   assert.deepEqual(work.context.putImageData.mock.calls[0].arguments, [pixels, 99, 45]);
 });
 
+for (const optionsFor of [canvasOptions, adjustmentOptions]) {
+  test(`${optionsFor.name} refits existing pixels and shows the original outside the image`, (t) => {
+    const work = canvas(t, 0, 0);
+    const source = canvas(t, 80, 40);
+    const output = canvas(t, 100, 100);
+    const apply = t.mock.fn();
+    const options = optionsFor(
+      { createElement: () => work },
+      { naturalWidth: 80, naturalHeight: 40 },
+      apply,
+    );
+    options.renderPreview(source, output, [1], { hasSelection: false });
+    output.width = 200;
+    options.resizePreview(output);
+    assert.deepEqual(output.context.drawImage.mock.calls.at(-1).arguments, [work, 0, 0, 200, 100]);
+
+    options.renderPreview(source, output, [2], null);
+    output.height = 200;
+    options.resizePreview(output);
+    assert.deepEqual(output.context.drawImage.mock.calls.at(-1).arguments, [
+      source,
+      0,
+      50,
+      200,
+      100,
+    ]);
+    assert.equal(apply.mock.callCount(), 1);
+    assert.equal(work.context.drawImage.mock.callCount(), 1);
+    assert.equal(work.context.getImageData.mock.callCount(), optionsFor === canvasOptions ? 0 : 1);
+  });
+}
+
 test("resize previews follow the requested aspect ratio even for narrow output", (t) => {
   const output = canvas(t, 100, 100);
   const source = canvas(t, 40, 40);

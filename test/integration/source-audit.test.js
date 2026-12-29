@@ -131,6 +131,38 @@ describe("native image pixels and ownership", () => {
     }
   });
 
+  it("distinguishes empty images, alpha-only edges and content spanning the full image", async () => {
+    const { autoSelectContent } = require("../../lib/selection");
+    const source = canvas(11, 9, "transparent");
+    const ctx = source.getContext("2d");
+    const empty = await open(source);
+    assert.deepEqual(autoSelectContent(empty.view.refs.image, 0), {
+      success: false,
+      reason: "no-content",
+    });
+    ctx.fillStyle = "black";
+    for (const [x, y] of [
+      [5, 0],
+      [5, 8],
+      [2, 4],
+      [9, 6],
+    ])
+      ctx.fillRect(x, y, 1, 1);
+    const marks = await open(source);
+    assert.deepEqual(autoSelectContent(marks.view.refs.image, 63), {
+      success: true,
+      start: { x: 2, y: 0 },
+      end: { x: 10, y: 9 },
+      width: 8,
+      height: 9,
+    });
+    assert.equal(autoSelectContent(marks.view.refs.image, 64).reason, "no-content");
+    ctx.fillRect(0, 0, 1, 1);
+    ctx.fillRect(10, 8, 1, 1);
+    const full = await open(source);
+    assert.equal(autoSelectContent(full.view.refs.image, 0).reason, "entire-image");
+  });
+
   it("copies a temporary image through an actual Core split", async () => {
     const item = await open(canvas(3, 2, "red"));
     const { pane } = await lumine.workspace.copyPaneItem(item, { splitDirection: "right" });

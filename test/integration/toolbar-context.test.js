@@ -727,6 +727,63 @@ describe("image toolbar context events", () => {
     assert.equal(document.body.contains(backdrop), false);
   });
 
+  it("commits an expanded rotation without flashing the original or recording the preview", async (t) => {
+    const view = item.view;
+    await view.resizeImage(60, 100);
+    const original = view.refs.image.src;
+    const before = view.historyManager.length;
+    view.showFreeRotateDialog();
+    const dialog = document.querySelector(".image-editor-adjustment-dialog");
+    const angle = dialog.querySelector("input[type=range]");
+    angle.value = "90";
+    dialog.querySelector("#auto-preview").click();
+    await imageReady(100, 60);
+    const applied = t.mock.method(view, "setImageSource");
+    dialog.querySelector(".btn-primary").click();
+    await item.document.operationQueue.whenIdle();
+    assert.equal(view.historyManager.length, before + 1);
+    assert.equal(applied.mock.callCount(), 1);
+    assert.notEqual(applied.mock.calls[0].arguments[0], original);
+    assert.equal(view.refs.image.naturalWidth, 100);
+    assert.equal(view.refs.image.naturalHeight, 60);
+    await view.undo();
+    await imageReady(60, 100);
+  });
+
+  it("retires a queued source decode when auto preview is turned off", async (t) => {
+    const view = item.view;
+    view.showFreeRotateDialog();
+    const dialog = document.querySelector(".image-editor-adjustment-dialog");
+    const checkbox = dialog.querySelector("#auto-preview");
+    const pending = { removeAttribute: t.mock.fn() };
+    t.mock.method(window, "Image", function Image() {
+      return pending;
+    });
+    const draw = t.mock.method(view, "commitCanvas", () => {});
+    checkbox.click();
+    await conditionPromise(() => pending.onload, "waiting for rotation source");
+    const late = pending.onload;
+    checkbox.click();
+    assert.equal(pending.onload, null);
+    late();
+    assert.equal(draw.mock.callCount(), 0);
+    dialog.querySelector(".dialog-buttons button").click();
+  });
+
+  it("refreshes the open adjustment preview after an edit and undo", async () => {
+    const view = item.view;
+    view.showBrightnessContrastDialog();
+    const dialog = document.querySelector(".image-editor-adjustment-dialog");
+    try {
+      await view.resizeImage(20, 45);
+      assert.match(dialog.textContent, /Output: 20 x 45 px/);
+      await view.undo();
+      assert.match(dialog.textContent, /Output: 2 x 2 px/);
+    } finally {
+      dialog.querySelector(".dialog-buttons button").click();
+    }
+  });
+
   it("uses the shared zoom shortcuts and keeps fit modes active across a resize", async () => {
     const view = item.view;
     const button = view.refs.zoomToFitButton;

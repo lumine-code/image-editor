@@ -37,6 +37,53 @@ describe("Image selection gestures", () => {
     );
   }
 
+  it("does not filter or copy the whole image when a drag misses it", async (t) => {
+    view.disableAutoZoom();
+    view.zoom = 50;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    await view.selectAll();
+    view.showBrightnessContrastDialog();
+    const dialog = document.querySelector(".image-editor-adjustment-dialog");
+    const apply = dialog.querySelector(".btn-primary");
+    const copy = t.mock.method(lumine.clipboard, "writeImage", () => {});
+    const warn = t.mock.method(lumine.notifications, "addWarning", () => {});
+    const original = view.refs.image.src;
+    try {
+      assert.equal(apply.disabled, false);
+      mouse("mousedown", 50);
+      mouse("mouseup", 250, 0, window);
+      assert.equal(view.getSelectionArea(), null);
+      assert.equal(apply.disabled, true);
+      await view.invertColors();
+      await view.copySelectionToClipboard();
+      assert.equal(warn.mock.callCount(), 2);
+      assert.equal(copy.mock.callCount(), 0);
+      assert.equal(view.refs.image.src, original);
+      assert.equal(view.historyManager.length, 0);
+      mouse("mousedown", 250);
+      mouse("mouseup", 50, 0, window);
+      assert.equal(apply.disabled, false);
+      assert.equal(view.getSelectionArea().hasSelection, true);
+    } finally {
+      dialog.querySelector(".dialog-buttons button").click();
+    }
+  });
+
+  it("keeps the active fit mode stable across repeated resize notifications", () => {
+    const button = view.refs.zoomToFitButton;
+    const observer = new MutationObserver(() => {});
+    observer.observe(button, { attributes: true });
+    try {
+      for (let i = 0; i < 4; i++) view.applyAutoZoom({ immediate: true });
+      assert.equal(button.dataset.zoomMode, "auto");
+      assert.equal(observer.takeRecords().length, 0);
+      assert.equal(view.transformFrame.pending, false);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
   it("measures only the image under the pointer and clears its coordinates on leave", async (t) => {
     const position = t.mock.fn();
     const lease = view.onMousePosition(position);
