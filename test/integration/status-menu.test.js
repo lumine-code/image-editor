@@ -19,6 +19,22 @@ describe("Image Editor status action menu", () => {
     metadataLease.dispose();
     await lumine.packages.deactivatePackage("image-editor");
   });
+  it("clears the last image's coordinates on a tab switch without waiting for another move", async () => {
+    const position = tile().querySelector(".mouse-position");
+    image.view.emitter.emit("mouse-position", { imgX: 1, imgY: 0 });
+    assert.equal(position.style.display, "");
+    const text = position.firstChild;
+    image.view.emitter.emit("mouse-position", { imgX: 1, imgY: 0 });
+    assert.equal(position.firstChild, text);
+    const other = await lumine.workspace.open(
+      path.join(path.dirname(image.getPath()), "other.png"),
+    );
+    try {
+      assert.equal(position.style.display, "none");
+    } finally {
+      other.destroy();
+    }
+  });
   it("offers properties and opens the same view exactly once through either input", async () => {
     const element = tile();
     const menu = lumine.contextMenu.templateForElement(element);

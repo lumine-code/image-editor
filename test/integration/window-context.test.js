@@ -111,6 +111,49 @@ describe("image presentation windows", () => {
     assert.equal(view.transformFrame.pending, false);
   });
 
+  it("advances wheel zoom when pulses repeatedly arrive after the frame timestamp", (t) => {
+    const view = image.view;
+    let time = 100;
+    const frames = [];
+    const owner = view.window;
+    view.element.style.height = "300px";
+    view.disableAutoZoom();
+    view.zoom = 1;
+    view.updateTransform({ immediate: true });
+    const media = owner.matchMedia.bind(owner);
+    const motion = { matches: false };
+    t.mock.method(owner, "matchMedia", (query) =>
+      query === "(prefers-reduced-motion: reduce)" ? motion : media(query),
+    );
+    t.mock.method(owner.performance, "now", () => time);
+    t.mock.method(owner, "requestAnimationFrame", (callback) => frames.push(callback));
+    t.mock.method(owner, "cancelAnimationFrame", () => {});
+    for (let i = 0; i < 10; i++) {
+      view.zoomIn();
+      assert.equal(frames.length, 1);
+      const before = view.renderedTransform.zoom;
+      frames.shift()(time - 1);
+      if (i > 0) assert.ok(view.renderedTransform.zoom > before);
+      time += 8;
+    }
+    frames.shift()(time + 112);
+    assert.equal(view.renderedTransform.zoom, view.zoom);
+    assert.equal(view.transformFrame.pending, false);
+    time += 140;
+    view.zoomIn();
+    frames.shift()(time + 8);
+    assert.notEqual(view.renderedTransform.zoom, view.zoom);
+    motion.matches = true;
+    frames.shift()(time + 16);
+    assert.equal(view.renderedTransform.zoom, view.zoom);
+    assert.equal(view.transformFrame.pending, false);
+    time += 20;
+    view.zoomOut();
+    frames.shift()(time);
+    assert.equal(view.renderedTransform.zoom, view.zoom);
+    assert.equal(view.transformFrame.pending, false);
+  });
+
   it("fits resized image bounds before paint, without waiting for another animation frame", async () => {
     lumine.config.set("image-editor.autoZoomLimit", false);
     const view = image.view;
@@ -175,16 +218,26 @@ describe("image presentation windows", () => {
     assert.equal(image.view, view);
     assert.equal(image.document, document);
     assert.equal(view.refs.image.naturalWidth, pixels);
+    const drag = () =>
+      view.refs.imageContainer.dispatchEvent(
+        new view.window.MouseEvent("mousedown", { bubbles: true, button: 2, buttons: 2 }),
+      );
+    drag();
     extra
       .getDocument()
-      .body.dispatchEvent(new (extra.getDOMWindow().MouseEvent)("mousemove", { bubbles: true }));
+      .body.dispatchEvent(
+        new (extra.getDOMWindow().MouseEvent)("mousemove", { bubbles: true, buttons: 2 }),
+      );
     assert.equal(move.mock.callCount(), 1);
     window.document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
     assert.equal(move.mock.callCount(), 1);
     assert.equal(element.ownerDocument, extra.getDocument());
     await lumine.workspace.attachWindow(extra);
-    window.document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    assert.equal(view.mouseHandler.panning, false);
+    drag();
+    window.document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, buttons: 2 }));
     assert.equal(move.mock.callCount(), 2);
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 2 }));
   });
 
   it("routes a detached image's status action through the metadata service", async (t) => {
