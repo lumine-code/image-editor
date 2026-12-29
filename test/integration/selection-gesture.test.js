@@ -108,6 +108,83 @@ describe("Image selection gestures", () => {
     assert.equal(container.classList.contains("grabbing"), false);
   });
 
+  it("uses the release point when a selection ends before the next move", () => {
+    mouse("mousedown", 20);
+    mouse("mouseup", 120, 0, window);
+    assert.equal(view.selectionVisible, true);
+    const release = { ...view.selectionEndImg };
+    mouse("mousedown", 10);
+    mouse("mousemove", 120);
+    assert.deepEqual(view.selectionEndImg, release);
+    mouse("mouseup", 120, 0);
+  });
+
+  it("commits the final movement and resize exactly once on release", () => {
+    mouse("mousedown", 20);
+    mouse("mousemove", 120);
+    mouse("mouseup", 120, 0);
+    const start = { ...view.selectionStartImg };
+    const end = { ...view.selectionEndImg };
+    mouse("mousedown", 70);
+    mouse("mousemove", 80);
+    mouse("mouseup", 90, 0, window);
+    assert.ok(Math.abs((view.selectionStartImg.x - start.x) * view.zoom - 20) < 0.1);
+    assert.ok(Math.abs((view.selectionEndImg.y - end.y) * view.zoom - 20) < 0.1);
+    mouse("mousedown", 140, 1, view.refs.handleSE);
+    mouse("mouseup", 170, 0, window);
+    assert.ok(Math.abs((view.selectionEndImg.x - end.x) * view.zoom - 50) < 0.1);
+    const last = { ...view.selectionEndImg };
+    mouse("mouseup", 180, 0, window);
+    assert.deepEqual(view.selectionEndImg, last);
+  });
+
+  it("applies the last panning delta on release without replaying a move", () => {
+    const pan = (type, x, buttons) =>
+      container.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          clientX: x,
+          clientY: 40,
+          movementX: 10,
+          button: 2,
+          buttons,
+        }),
+      );
+    pan("mousedown", 20, 2);
+    pan("mousemove", 30, 2);
+    const left = view.translateX;
+    pan("mouseup", 45, 0);
+    assert.equal(view.translateX, left + 15);
+    pan("mousedown", 45, 2);
+    pan("mousemove", 55, 2);
+    const second = view.translateX;
+    pan("mouseup", 55, 0);
+    assert.equal(view.translateX, second);
+  });
+
+  it("retires the selection grip when another tab covers a nonfocused split", () => {
+    const owner = lumine.workspace.paneForItem(item);
+    const other = owner.splitRight({ activate: true, items: [lumine.workspace.buildTextEditor()] });
+    const replacement = lumine.workspace.buildTextEditor();
+    try {
+      mouse("mousedown", 20);
+      mouse("mousemove", 120);
+      mouse("mouseup", 120, 0);
+      mouse("mousedown", 120, 1, view.refs.handleSE);
+      assert.equal(view.mouseHandler.resizing, true);
+      assert.ok(lumine.workspace.getActivePane() === other);
+      const end = { ...view.selectionEndImg };
+      owner.activateItem(replacement, { activatePane: false });
+      assert.ok(lumine.workspace.getActivePane() === other);
+      assert.equal(view.mouseHandler.resizing, false);
+      mouse("mousemove", 180, 1, window);
+      assert.deepEqual(view.selectionEndImg, end);
+    } finally {
+      replacement.destroy();
+      other.destroy();
+    }
+  });
+
   for (const end of ["blur", "lost release", "tab change"]) {
     it(`stops right-button panning on ${end} and leaves the next view's menu alone`, async () => {
       container.dispatchEvent(
