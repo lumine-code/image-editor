@@ -16,6 +16,15 @@ describe("image presentation windows", () => {
     await lumine.workspace.discardEditorWindows();
   });
 
+  function mockMotion(t, owner) {
+    const media = owner.matchMedia.bind(owner);
+    const motion = { matches: false };
+    t.mock.method(owner, "matchMedia", (query) =>
+      query === "(prefers-reduced-motion: reduce)" ? motion : media(query),
+    );
+    return motion;
+  }
+
   function expectFitted(view) {
     const container = view.refs.imageContainer;
     const zoom = Math.min(
@@ -60,10 +69,12 @@ describe("image presentation windows", () => {
     const extra = await lumine.workspace.detachPane(lumine.workspace.paneForItem(image));
     const view = image.view;
     const domWindow = extra.getDOMWindow();
+    mockMotion(t, domWindow);
     view.element.style.height = "300px";
     view.disableAutoZoom();
     view.zoom = 1;
     view.updateTransform({ immediate: true });
+    assert.ok(view.element.offsetHeight > 0);
     const frames = [];
     t.mock.method(window.performance, "now", () => 20000);
     t.mock.method(domWindow.performance, "now", () => 100);
@@ -80,9 +91,11 @@ describe("image presentation windows", () => {
     const transform = () => new domWindow.DOMMatrix(view.refs.image.style.transform);
     assert.equal(transform().a, 1);
     assert.equal(render.mock.callCount(), 0);
+    assert.equal(frames.length, 2);
     frames[1](160);
     assert.ok(transform().a > 1);
     assert.ok(transform().a < 2);
+    assert.equal(frames.length, 3);
     frames[2](220);
     assert.equal(transform().a, 2);
     assert.equal(render.mock.callCount(), 2);
@@ -120,11 +133,7 @@ describe("image presentation windows", () => {
     view.disableAutoZoom();
     view.zoom = 1;
     view.updateTransform({ immediate: true });
-    const media = owner.matchMedia.bind(owner);
-    const motion = { matches: false };
-    t.mock.method(owner, "matchMedia", (query) =>
-      query === "(prefers-reduced-motion: reduce)" ? motion : media(query),
-    );
+    const motion = mockMotion(t, owner);
     t.mock.method(owner.performance, "now", () => time);
     t.mock.method(owner, "requestAnimationFrame", (callback) => frames.push(callback));
     t.mock.method(owner, "cancelAnimationFrame", () => {});
