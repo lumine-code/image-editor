@@ -34,7 +34,10 @@ describe("image presentation windows", () => {
     const transform = new view.window.DOMMatrix(
       view.window.getComputedStyle(view.refs.image).transform,
     );
-    assert.ok(Math.abs(transform.a - zoom) < 0.5 * 10 ** -4);
+    assert.ok(
+      Math.abs(transform.a - zoom) < 0.5 * 10 ** -4,
+      `Expected zoom ${zoom} for ${container.offsetWidth}×${container.offsetHeight}, got ${transform.a} with ${view.refs.image.naturalWidth}×${view.refs.image.naturalHeight} image`,
+    );
     assert.ok(
       Math.abs(transform.e - (container.offsetWidth - view.refs.image.naturalWidth * zoom) / 2) <
         0.5 * 10 ** -3,
@@ -198,6 +201,28 @@ describe("image presentation windows", () => {
     view.refs.imageContainer.style.width = "80px";
     await lumine.workspace.attachWindow(extra);
     assert.equal(view.document, document);
+    expectFitted(view);
+  });
+
+  it("uses the last decoded size during adoption while natural dimensions are unavailable", () => {
+    lumine.config.set("image-editor.autoZoomLimit", false);
+    const view = image.view;
+    const { image: img, imageContainer } = view.refs;
+    view.element.style.height = "300px";
+    Object.assign(imageContainer.style, { flex: "none", width: "160px", height: "100px" });
+    view.zoomToFit({ immediate: true });
+    assert.equal(view.renderedTransform.zoom, 50);
+    imageContainer.style.width = "80px";
+    Object.defineProperties(img, {
+      naturalWidth: { configurable: true, value: 0 },
+      naturalHeight: { configurable: true, value: 0 },
+    });
+    try {
+      view.didChangeWindow();
+    } finally {
+      delete img.naturalWidth;
+      delete img.naturalHeight;
+    }
     expectFitted(view);
   });
 

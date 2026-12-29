@@ -22,19 +22,131 @@ describe("Image selection gestures", () => {
     await lumine.fileWatchClient.settlePendingTeardown();
   });
 
-  function mouse(type, x, buttons = 1, target = container) {
+  function mouse(type, x, buttons = 1, target = container, { y = x, button = 0 } = {}) {
     const { left, top } = container.getBoundingClientRect();
     target.dispatchEvent(
       new MouseEvent(type, {
         bubbles: true,
         cancelable: true,
+        button,
         buttons,
         clientX: left + x,
-        clientY: top + x,
+        clientY: top + y,
         movementX: 10,
         movementY: 10,
       }),
     );
+  }
+
+  it("keeps the opposite edges fixed when resizing a reversed selection", () => {
+    for (const reverseY of [true, false]) {
+      view.hideSelection();
+      mouse("mousedown", 120, 1, container, { y: reverseY ? 120 : 20 });
+      mouse("mouseup", 20, 0, window, { y: reverseY ? 20 : 120 });
+      const box = view.refs.selectionBox;
+      const { left, top } = box.getBoundingClientRect();
+      mouse("mousedown", 120, 1, view.refs.handleSE);
+      mouse("mouseup", 150, 0, window);
+      const resized = box.getBoundingClientRect();
+      assert.equal(resized.left, left);
+      assert.equal(resized.top, top);
+      assert.equal(resized.width, 130);
+      assert.equal(resized.height, 130);
+    }
+  });
+
+  function beginZoom(t, fit = false) {
+    const owner = view.window;
+    const match = owner.matchMedia.bind(owner);
+    t.mock.method(owner, "matchMedia", (query) =>
+      query === "(prefers-reduced-motion: reduce)" ? { matches: false } : match(query),
+    );
+    view.disableAutoZoom();
+    view.zoom = 1;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    const frames = [];
+    let time = 100;
+    t.mock.method(owner.performance, "now", () => time);
+    t.mock.method(owner, "requestAnimationFrame", (callback) => frames.push(callback) - 1);
+    t.mock.method(owner, "cancelAnimationFrame", () => {});
+    if (fit) view.setZoomPreset({ mode: "fit-width" });
+    else view.zoomToCenterPoint(4, { smooth: true });
+    time += 60;
+    frames.shift()(time);
+    const shown = view.renderedTransform;
+    assert.ok(shown.zoom > 1 && shown.zoom < view.zoom);
+    return { shown, late: frames.shift(), frames };
+  }
+
+  it("anchors a selection on the displayed zoom and ignores a retired frame", (t) => {
+    const { shown, late } = beginZoom(t);
+    const { left, top } = container.getBoundingClientRect();
+    mouse("mousedown", 20);
+    assert.equal(view.zoom, shown.zoom);
+    assert.equal(view.refs.zoomInput.value, Math.round(shown.zoom * 100) + "%");
+    late(240);
+    mouse("mouseup", 120, 0, window);
+    const box = view.refs.selectionBox.getBoundingClientRect();
+    assert.ok(Math.abs(box.left - left - 20) < 1);
+    assert.ok(Math.abs(box.top - top - 20) < 1);
+    assert.equal(box.width, 100);
+    assert.equal(view.renderedTransform.zoom, shown.zoom);
+    assert.equal(view.transformFrame.pending, false);
+  });
+
+  it("pauses a width fit for a resize grip and resumes it on release", (t) => {
+    mouse("mousedown", 20);
+    mouse("mouseup", 120, 0);
+    const { shown, late, frames } = beginZoom(t, true);
+    const target = view.zoom;
+    mouse("mousedown", 120, 1, view.refs.handleSE);
+    late(240);
+    assert.equal(view.zoom, shown.zoom);
+    mouse("mouseup", 150, 0, window);
+    assert.equal(view.zoomMode, "fit-width");
+    assert.equal(view.refs.zoomToFitButton.dataset.zoomMode, "fit-width");
+    frames.at(-1)(300);
+    assert.equal(view.renderedTransform.zoom, target);
+  });
+
+  it("uses the same displayed transform for picking and painting when zoom restarts during a drag", (t) => {
+    beginZoom(t);
+    mouse("mousedown", 20);
+    view.zoomToCenterPoint(6, { smooth: true });
+    mouse("mousemove", 120);
+    const rect = container.getBoundingClientRect();
+    const box = view.refs.selectionBox.getBoundingClientRect();
+    assert.ok(Math.abs(box.left - rect.left - 20) < 1);
+    assert.equal(box.width, 100);
+    mouse("mouseup", 120, 0);
+    assert.equal(view.refs.selectionBox.getBoundingClientRect().width, 100);
+  });
+
+  it("finishes a paused fit if the drag loses its button", (t) => {
+    const { late } = beginZoom(t, true);
+    const target = view.zoom;
+    mouse("mousedown", 20);
+    mouse("mousemove", 60, 0);
+    late(240);
+    assert.equal(view.renderedTransform.zoom, target);
+    assert.equal(view.transformFrame.pending, false);
+  });
+
+  for (const button of [1, 2]) {
+    it(`starts ${button === 1 ? "middle" : "right"}-button panning from the displayed zoom`, (t) => {
+      const { shown, late, frames } = beginZoom(t);
+      const buttons = button === 1 ? 4 : 2;
+      mouse("mousedown", 20, buttons, container, { button });
+      mouse("mousemove", 60, buttons);
+      const delta = button === 1 ? view.mouseHandler.middlePan.velocityX * 0.016 : 10;
+      frames.at(-1)(176);
+      mouse("mouseup", 60, 0, window, { button });
+      late(240);
+      assert.equal(view.renderedTransform.zoom, shown.zoom);
+      assert.equal(view.renderedTransform.translateX, shown.translateX + delta);
+      assert.equal(view.auto, false);
+    });
   }
 
   it("does not filter or copy the whole image when a drag misses it", async (t) => {
