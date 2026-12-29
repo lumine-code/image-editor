@@ -68,6 +68,19 @@ describe("image-editor folder list", () => {
     assert.ok(!list.getElement().querySelector("li").textContent.includes(path.dirname(otherPath)));
   });
 
+  it("releases the published folder headers when their last observer retires", async () => {
+    const main = lumine.packages.getActivePackage("image-editor").mainModule;
+    const adapter = main.provideNavigationAdapter();
+    const first = adapter.observeHeaders(item, () => {});
+    await pollUntil(() => item._navigationHeaders?.length === 2);
+    const second = adapter.observeHeaders(item, () => {});
+    await pollUntil(() => item._navigationHeaders?.length === 2);
+    first.dispose();
+    assert.equal(item._navigationHeaders?.length, 2);
+    second.dispose();
+    assert.equal(item._navigationHeaders, null);
+  });
+
   it("confirms the current filename without discarding or reloading its edits", async (t) => {
     await view.invertColors();
     assert.equal(item.getFileState(), "modified");
@@ -288,6 +301,62 @@ describe("image-editor folder list lifecycle", () => {
       await picker.selectList.confirmSelection();
       assert.equal(lumine.workspace.open.mock.calls.at(-1).arguments[0], upperPath);
     }
+  });
+
+  it("joins a replacement folder read once, then drops a repeatedly invalidated picker", async () => {
+    view.navigator.listGeneration = 0;
+    const first = Promise.withResolvers();
+    view.getFileList.mock.mockImplementation(() => first.promise);
+    const opening = picker.show();
+    view.navigator.listGeneration++;
+    view.getFileList.mock.mockImplementation(async () => ({
+      ...listing,
+      files: [samplePath],
+      currentIndex: 0,
+    }));
+    first.resolve(listing);
+    await opening;
+    assert.deepEqual(
+      picker.rows.map((row) => row.filePath),
+      [samplePath],
+    );
+
+    picker.selectListHost.cancel();
+    view.getFileList.mock.resetCalls();
+    view.getFileList.mock.mockImplementation(async () => {
+      view.navigator.listGeneration++;
+      return listing;
+    });
+    await picker.show();
+    assert.equal(view.getFileList.mock.callCount(), 2);
+    assert.equal(picker.selectListHost.isVisible(), false);
+    assert.deepEqual(picker.rows, []);
+  });
+
+  it("uses the current index resolved by the navigator for a filesystem alias", async () => {
+    const alias = path.join(path.dirname(samplePath), "SAMPLE.png");
+    view.getFileList.mock.mockImplementation(async () => ({
+      ...listing,
+      files: [otherPath, alias],
+    }));
+    await picker.show();
+    assert.equal(picker.selectList.getSelectedItem().filePath, alias);
+  });
+
+  it("rejects a retired row without scanning the current folder on confirmation", async (t) => {
+    await picker.show();
+    const stale = picker.rows[1];
+    picker.selectListHost.cancel();
+    await picker.show();
+    const first = picker.rows[0];
+    const readFirst = t.mock.fn(() => first);
+    picker.rows = picker.rows.slice();
+    Object.defineProperty(picker.rows, "0", { get: readFirst });
+    await picker.openFile(stale);
+    assert.equal(lumine.workspace.open.mock.callCount(), 0);
+    await picker.openFile(picker.rows[1]);
+    assert.equal(lumine.workspace.open.mock.callCount(), 1);
+    assert.equal(readFirst.mock.callCount(), 0);
   });
 
   for (const changed of ["path", "load", "document"]) {

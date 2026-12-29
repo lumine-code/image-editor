@@ -153,6 +153,10 @@ describe("getFileList", () => {
     const list = await navigator.getFileList(spelled);
 
     assert.equal(list.currentIndex, fs.existsSync(spelled) ? 1 : -1);
+    if (list.currentIndex === 1) {
+      assert.equal(await navigator.getLastImage(spelled, { skipCurrent: true }), null);
+      assert.equal(await navigator.getFirstImage(spelled, { skipCurrent: true }), list.files[0]);
+    }
   });
 
   it(
@@ -172,6 +176,8 @@ describe("getFileList", () => {
       const navigator = navigatorFor(["linked.png"]);
 
       assert.equal((await navigator.getFileList(aliasPath)).currentIndex, 0);
+      assert.equal(await navigator.getFirstImage(aliasPath, { skipCurrent: true }), null);
+      assert.equal(await navigator.getLastImage(aliasPath, { skipCurrent: true }), null);
 
       fs.unlinkSync(aliasPath);
       fs.writeFileSync(aliasPath, "different file");

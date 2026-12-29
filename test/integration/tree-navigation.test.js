@@ -567,6 +567,86 @@ describe("image-editor tree directory navigation", () => {
     assert.equal(input.disabled, true);
   });
 
+  it("ignores navigation commands whose directory read was superseded", async (t) => {
+    const service = provider([last, original, copy]);
+    provide(service);
+    await view.refreshImagePosition();
+    const [watcher] = service.watchers;
+    const retired = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    service.listFiles.mock.mockImplementation(() => {
+      started.resolve();
+      return retired.promise;
+    });
+    const load = t.mock.method(view, "loadImageFromNavigation", async () => true);
+    watcher.callback();
+    await started.promise;
+    const commands = ["firstImage", "previousImage", "nextImage", "lastImage"].map((command) => {
+      view.lastNavigationTime = 0;
+      return view[command]();
+    });
+    service.listFiles.mock.mockImplementation(async () => [original, last]);
+    watcher.callback();
+    await view.refreshImagePosition();
+    retired.resolve([last, original, copy]);
+    await Promise.all(commands);
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(view.refs.imagePositionInput.value, "1");
+    assert.equal(view.refs.imagePositionCount.textContent, "/ 2");
+  });
+
+  it("keeps the focused folder counter stable through a slow refresh and path change", async (t) => {
+    const files = Array.from({ length: 120 }, (_, i) => path.join(directory, `file-${i}.png`));
+    files[100] = original;
+    const service = provider(files);
+    provide(service);
+    const input = view.refs.imagePositionInput;
+    const count = view.refs.imagePositionCount;
+    await conditionPromise(() => input.value === "101", "initial folder position");
+    const width = input.style.width;
+    const countText = count.firstChild;
+    const refresh = t.mock.method(view, "refreshImagePosition");
+    const [watcher] = service.watchers;
+    const holdListing = () => {
+      const read = Promise.withResolvers();
+      service.listFiles.mock.mockImplementation(() => read.promise);
+      watcher.callback();
+      return read;
+    };
+    const checkCounter = () => {
+      assert.ok(document.activeElement === input, "Keep focus on the image number");
+      assert.equal(input.disabled, false);
+      assert.equal(input.value, "83");
+      assert.equal(input.style.width, width);
+      assert.equal(count.textContent, "/ 120");
+      assert.ok(count.firstChild === countText, "Keep the existing total");
+    };
+    input.focus();
+    input.value = "83";
+    const first = holdListing();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    checkCounter();
+    assert.equal(input.readOnly, false);
+    first.resolve(files);
+    await refresh.mock.calls.at(-1).result;
+    checkCounter();
+
+    const second = holdListing();
+    image.setPath(copy);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    checkCounter();
+    assert.equal(input.readOnly, true);
+    assert.equal(view.canNavigateImage("nextImage"), false);
+    assert.equal(view.refs.firstImageButton.disabled, true);
+    second.resolve([last, copy]);
+    await refresh.mock.calls.at(-1).result;
+    assert.ok(document.activeElement === input, "Keep focus on the new image number");
+    assert.equal(input.readOnly, false);
+    assert.equal(input.value, "2");
+    assert.equal(count.textContent, "/ 2");
+    assert.equal(view.refs.firstImageButton.disabled, false);
+  });
+
   it("places an editable image number immediately before zoom and navigates with Enter or cancels with Escape", async (testContext) => {
     provide(provider([last, original, copy]));
     const input = view.refs.imagePositionInput;

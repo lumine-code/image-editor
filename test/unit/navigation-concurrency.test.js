@@ -9,6 +9,109 @@ const directory = path.join(os.tmpdir(), "image-editor-navigation-concurrency");
 const file = (name, parent = directory) => path.join(parent, name);
 
 describe("concurrent directory listings", () => {
+  it("shares files and lookup only between internal cursors for the same listing", async () => {
+    const files = [file("first.png"), file("second.png")];
+    const navigator = new ImageNavigator({ listDirectoryFiles: () => files });
+    assert.equal(navigator.getCachedCursor(files[0]), null);
+    const first = await navigator.getCursor(files[0]);
+    const second = await navigator.getCursor(files[1]);
+    assert.equal(navigator.getCachedCursor(files[1]).currentIndex, 1);
+    assert.equal(navigator.getCachedCursor(file("missing.png")), null);
+    assert.ok(first.files === second.files && first.index === second.index);
+    assert.equal(first.currentIndex, 0);
+    assert.equal(second.currentIndex, 1);
+    const snapshot = await navigator.getFileList(files[0]);
+    assert.ok(snapshot.files !== first.files);
+    assert.equal(snapshot.index, undefined);
+    snapshot.files.reverse();
+    assert.deepEqual(first.files, files);
+    navigator.invalidateCache();
+    assert.equal(navigator.getCachedCursor(files[0]), null);
+    const fresh = await navigator.getCursor(files[0]);
+    assert.ok(fresh.files !== first.files && fresh.index !== first.index);
+  });
+
+  it("waits for the same watcher when it invalidates a listing during setup", async () => {
+    const ready = Promise.withResolvers();
+    let reads = 0;
+    let watches = 0;
+    const navigator = new ImageNavigator({
+      watchDirectory(parent, callback) {
+        watches++;
+        if (watches === 1) callback();
+        return { ready: ready.promise, dispose() {} };
+      },
+      listDirectoryFiles() {
+        reads++;
+        return [file("current.png")];
+      },
+    });
+    let refreshed;
+    navigator.onDidInvalidate(() => {
+      refreshed = navigator.getFileList(file("current.png"));
+    });
+    const original = navigator.getFileList(file("current.png"));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(watches, 1);
+    assert.equal(reads, 0);
+    ready.resolve();
+    await Promise.all([original, refreshed]);
+    assert.equal(navigator.getCachedCursor(file("current.png")).currentIndex, 0);
+    navigator.destroy();
+  });
+
+  it("reacquires the watcher and listing when returning before the first read finishes", async () => {
+    const old = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const watches = [];
+    let reads = 0;
+    const navigator = new ImageNavigator({
+      watchDirectory(parent, callback) {
+        watches.push(callback);
+        return { dispose() {} };
+      },
+      listDirectoryFiles(parent) {
+        if (++reads === 1) {
+          started.resolve();
+          return old.promise;
+        }
+        return [file("current.png", parent)];
+      },
+    });
+    const first = navigator.getFileList(file("old.png"));
+    await started.promise;
+    await navigator.getFileList(file("current.png", path.join(directory, "other")));
+    const current = navigator.getFileList(file("current.png"));
+    old.resolve([file("old.png")]);
+    assert.equal((await first).currentIndex, 0);
+    assert.equal((await current).currentIndex, 0);
+    assert.equal(watches.length, 3);
+    watches[0]();
+    watches[1]();
+    assert.equal((await navigator.getFileList(file("current.png"))).currentIndex, 0);
+    assert.equal(reads, 3);
+    watches[2]();
+    await navigator.getFileList(file("current.png"));
+    assert.equal(reads, 4);
+    navigator.destroy();
+  });
+
+  it("retries a missing watcher and caches only after it becomes available", async () => {
+    let watches = 0;
+    let reads = 0;
+    const navigator = new ImageNavigator({
+      watchDirectory: () => (++watches === 1 ? null : { dispose() {} }),
+      listDirectoryFiles: () => [file(`${++reads}.png`)],
+    });
+    for (const name of ["1.png", "2.png", "2.png"]) {
+      assert.equal((await navigator.getFileList(file(name))).currentIndex, 0);
+    }
+    assert.equal(watches, 2);
+    assert.equal(reads, 2);
+    navigator.destroy();
+  });
+
   it("shares watcher readiness and the listing while locating each requested path", async () => {
     const ready = Promise.withResolvers();
     const listed = Promise.withResolvers();
