@@ -76,6 +76,67 @@ describe("image editor Save As", () => {
     return disk;
   }
 
+  it("writes the displayed edit's exact PNG bytes without another encode", async (t) => {
+    selectCrop();
+    await view.cropToSelection();
+    const bytes = Buffer.from(await item.document.pixelBlob.arrayBuffer());
+    const encode = t.mock.method(HTMLCanvasElement.prototype, "toBlob");
+    assert.equal(await item.saveAs(destination), true);
+    assert.equal(encode.mock.callCount(), 0);
+    assert.deepEqual(await fs.promises.readFile(destination), bytes);
+    assert.equal(item.getFileState(), "unmodified");
+    const saved = item.document.pixelBlob;
+    await view.flipHorizontal();
+    assert.equal(encode.mock.callCount(), 1, "encode only the new pixels");
+    assert.ok(
+      view.historyManager.history[0].blob === saved,
+      "preserve the saved lossless baseline",
+    );
+    await view.undo();
+    assert.equal(item.getFileState(), "unmodified");
+    assert.deepEqual(Buffer.from(await item.document.pixelBlob.arrayBuffer()), bytes);
+  });
+
+  it("cancels a pending PNG read before reserving or overwriting the destination", async (t) => {
+    const originalBytes = await writeDestination();
+    selectCrop();
+    await view.cropToSelection();
+    const doc = item.document;
+    const bytes = await doc.pixelBlob.arrayBuffer();
+    const gate = Promise.withResolvers();
+    const read = t.mock.method(doc.pixelBlob, "arrayBuffer", () => gate.promise);
+    const reserve = t.mock.method(doc, "reserveSaveDestination");
+    const encode = t.mock.method(HTMLCanvasElement.prototype, "toBlob");
+    const saving = item.saveAs(destination);
+    try {
+      await conditionPromise(() => read.mock.callCount() > 0, "Save As reads committed PNG");
+      assert.equal(doc.operationQueue.cancel(), true);
+    } finally {
+      gate.resolve(bytes);
+    }
+    assert.equal(await saving, false);
+    assert.equal(encode.mock.callCount(), 0);
+    assert.equal(reserve.mock.callCount(), 0);
+    assert.deepEqual(await fs.promises.readFile(destination), originalBytes);
+    assert.equal(item.getPath(), null);
+    assert.equal(item.getFileState(), "modified");
+    assert.equal(doc.isSaving, false);
+  });
+
+  it("encodes JPEG from displayed pixels even when a reusable PNG exists", async (t) => {
+    selectCrop();
+    await view.cropToSelection();
+    assert.equal(item.document.pixelBlob.type, "image/png");
+    destination = path.join(directory, "chosen.JPEG");
+    const encode = t.mock.method(HTMLCanvasElement.prototype, "toBlob");
+    assert.equal(await item.saveAs(destination), true);
+    assert.equal(encode.mock.callCount(), 1);
+    assert.equal(encode.mock.calls[0].arguments[1], "image/jpeg");
+    assert.equal(encode.mock.calls[0].this.width, 0);
+    const bytes = await fs.promises.readFile(destination);
+    assert.equal(bytes.readUInt16BE(0), 0xffd8);
+  });
+
   it("indexes both splits by the new path before publishing the first Save As notification", async () => {
     assert.equal(await item.saveAs(original), true);
     const workspace = lumine.workspace;

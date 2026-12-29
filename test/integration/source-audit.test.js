@@ -316,7 +316,8 @@ describe("native image pixels and ownership", () => {
     try {
       assert.equal(await source.view.loadImageFromNavigation(destinationPath), true);
       await wait(() => pixels(source.view)?.join() === edited.join());
-      assert.equal(source.document, destination.document);
+      assert.ok(source.document === destination.document, "joined the edited document");
+      assert.equal(source.view.displayedPixelRevision, destination.document.pixelRevision);
       assert.equal(destination.getFileState(), "modified");
       assert.equal(destination.document.historyManager.getCurrentState(), entry);
       assert.equal(destination.document.historyManager.canUndo(), true);
@@ -385,7 +386,7 @@ describe("native image pixels and ownership", () => {
     );
   });
 
-  it("completes a shared save after the initiating view closes", async () => {
+  it("completes a shared save after the initiating view closes", async (t) => {
     const file = path.join(directory, "shared-save.png");
     fs.writeFileSync(file, Buffer.from(canvas(3, 2, "red").toDataURL().split(",")[1], "base64"));
     const original = await lumine.workspace.open(file);
@@ -403,13 +404,20 @@ describe("native image pixels and ownership", () => {
         pixels(copy.view)?.join() !== before &&
         pixels(original.view)?.join() === pixels(copy.view)?.join(),
     );
-    holdEncodes();
+    const png = copy.document.pixelBlob;
+    const bytes = await png.arrayBuffer();
+    const gate = Promise.withResolvers();
+    const read = t.mock.method(png, "arrayBuffer", () => gate.promise);
     const saving = original.save();
-    await wait(() => pending.length === 1);
-    assert.equal(copy.view.isSaving, true);
-    original.destroy();
-    release(0);
+    try {
+      await wait(() => read.mock.callCount() === 1);
+      assert.equal(copy.view.isSaving, true);
+      original.destroy();
+    } finally {
+      gate.resolve(bytes);
+    }
     assert.equal(await saving, true);
+    assert.deepEqual(await fs.promises.readFile(file), Buffer.from(bytes));
     assert.equal(copy.document.destroyed, false);
     assert.equal(copy.getFileState(), "unmodified");
     assert.equal(copy.view.isSaving, false);
