@@ -239,7 +239,6 @@ describe("image-editor tree directory navigation", () => {
     function scroll(direction) {
       view.lastWheelTime = view.lastNavigationTime = 0;
       const event = new WheelEvent("wheel", { deltaY: direction * 120, bubbles: true });
-      Object.defineProperty(event, "wheelDeltaY", { value: -event.deltaY });
       view.refs.imageContainer.dispatchEvent(event);
       return (direction > 0 ? next : previous).mock.calls.at(-1).result;
     }
@@ -805,7 +804,7 @@ describe("image-editor tree directory navigation", () => {
     });
 
     it("finishes the original requested image after Don't Save despite later wheel gestures", async () => {
-      const first = await startWheel(view.refs.imageContainer, -120);
+      const first = await startWheel(view.refs.imageContainer, 120);
       await conditionPromise(() => confirm.mock.callCount() === 1);
       assert.equal(load.mock.calls.at(0).arguments[0], copy);
       const later = await startWheel(view.refs.imagePositionInput, -120);

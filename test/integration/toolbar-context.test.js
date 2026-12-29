@@ -352,6 +352,102 @@ describe("image toolbar context events", () => {
     }
   });
 
+  it("ignores horizontal and already handled wheel input over the image without delaying navigation", (t) => {
+    const view = item.view;
+    const container = view.refs.imageContainer;
+    const setting = "image-editor.switchZoomAndNavigation";
+    const original = lumine.config.get(setting);
+    const next = t.mock.method(view, "nextImage", () => {});
+    const back = t.mock.method(view, "previousImage", () => {});
+    const zoom = t.mock.method(view, "zoomToMousePosition");
+    const bubble = t.mock.fn();
+    view.element.addEventListener("wheel", bubble);
+    try {
+      for (const enabled of [false, true]) {
+        lumine.config.set(setting, enabled);
+        for (const ctrlKey of [false, true]) {
+          assert.equal(wheel(container, 0, { deltaX: 120, ctrlKey }).defaultPrevented, false);
+          assert.equal(
+            wheel(container, 0, { deltaX: 120, ctrlKey, shiftKey: true }).defaultPrevented,
+            false,
+          );
+          const claimed = new WheelEvent("wheel", {
+            deltaY: -120,
+            ctrlKey,
+            bubbles: true,
+            cancelable: true,
+          });
+          claimed.preventDefault();
+          container.dispatchEvent(claimed);
+        }
+      }
+      assert.equal(zoom.mock.callCount(), 0);
+      assert.equal(back.mock.callCount(), 0);
+      assert.equal(bubble.mock.callCount(), 12);
+      assert.equal(view.lastWheelTime, 0);
+      assert.equal(wheel(container, 120).defaultPrevented, true);
+      assert.equal(next.mock.callCount(), 1);
+    } finally {
+      view.element.removeEventListener("wheel", bubble);
+      lumine.config.set(setting, original);
+    }
+  });
+
+  it("leaves zoom wheel input available while loading and after destruction", (t) => {
+    const view = item.view;
+    const container = view.refs.imageContainer;
+    const ctrlKey = lumine.config.get("image-editor.switchZoomAndNavigation");
+    const zoom = t.mock.method(view, "zoomToMousePosition");
+    view.loaded = false;
+    assert.equal(wheel(container, -120, { ctrlKey }).defaultPrevented, false);
+    view.loaded = true;
+    item.destroy();
+    item = null;
+    assert.equal(wheel(container, -120, { ctrlKey }).defaultPrevented, false);
+    assert.equal(zoom.mock.callCount(), 0);
+  });
+
+  it("owns vertical image wheel gestures and preserves cursor-anchored zoom in both modes", (t) => {
+    const view = item.view;
+    const container = view.refs.imageContainer;
+    const setting = "image-editor.switchZoomAndNavigation";
+    const original = lumine.config.get(setting);
+    const next = t.mock.method(view, "nextImage", () => {});
+    const back = t.mock.method(view, "previousImage", () => {});
+    const bubble = t.mock.fn();
+    view.element.addEventListener("wheel", bubble);
+    try {
+      for (const enabled of [false, true]) {
+        lumine.config.set(setting, enabled);
+        view.resetZoom();
+        const { left, top } = container.getBoundingClientRect();
+        const point = { clientX: 200, clientY: 100, ctrlKey: enabled };
+        const x = point.clientX - left - view.translateX;
+        const y = point.clientY - top - view.translateY;
+        assert.equal(wheel(container, -120, point).defaultPrevented, true);
+        assert.equal(view.zoom, 1.2);
+        assert.ok(Math.abs((point.clientX - left - view.translateX) / view.zoom - x) < 0.001);
+        assert.ok(Math.abs((point.clientY - top - view.translateY) / view.zoom - y) < 0.001);
+        assert.equal(wheel(container, 120, point).defaultPrevented, true);
+        assert.equal(view.zoom, 1);
+        for (const deltaY of [1, -1]) {
+          view.lastWheelTime = 0;
+          assert.equal(
+            wheel(container, deltaY, { ctrlKey: !enabled, deltaMode: WheelEvent.DOM_DELTA_LINE })
+              .defaultPrevented,
+            true,
+          );
+        }
+      }
+      assert.equal(next.mock.callCount(), 2);
+      assert.equal(back.mock.callCount(), 2);
+      assert.equal(bubble.mock.callCount(), 0);
+    } finally {
+      view.element.removeEventListener("wheel", bubble);
+      lumine.config.set(setting, original);
+    }
+  });
+
   it("smoothly zooms around the view center with wheel and fractional trackpad deltas over the scale", async (t) => {
     const view = item.view;
     const button = view.refs.zoomToFitButton;
