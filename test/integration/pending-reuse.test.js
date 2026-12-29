@@ -522,8 +522,9 @@ describe("image-editor pending reuse", () => {
       sourceDecodes = 0;
     const held = new Promise((resolve) => (release = resolve));
     const error = new Error("The replacement failed to decode");
+    const replacementURL = lumine.application.getMediaURL(otherPath);
     t.mock.method(view, "_decodeImage", async (...args) => {
-      if (args[0].includes("other.png")) {
+      if (args[0].split("?")[0] === replacementURL) {
         entered = true;
         await held;
         throw error;
