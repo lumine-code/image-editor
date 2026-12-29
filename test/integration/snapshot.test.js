@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 
@@ -78,23 +79,113 @@ describe("shared image snapshots", () => {
     await conditionPromise(() => color(views[0].view)[2] === 255);
   });
 
-  it("restores modified file pixels instead of rereading the original file", async () => {
+  for (const compact of [false, true]) {
+    it(`restores modified file pixels with a ${compact ? "compact" : "lossless"} undo frame`, async () => {
+      const image = await lumine.workspace.open(
+        path.join(__dirname, "../../spec", "fixtures/sample.png"),
+      );
+      await conditionPromise(() => image.view.loaded);
+      image.view.historyManager.ensureInitialSaved(() => image.view.saveToHistory());
+      if (compact) image.view.historyManager.largeImagePixels = 1;
+      image.view.commitCanvas(pixels("lime"));
+      const documentId = image.document.id;
+      const state = JSON.parse(JSON.stringify(await lumine.captureState()));
+      await lumine.deserialize(state);
+      const restored = lumine.workspace
+        .getPaneItems()
+        .find((item) => item.getPaneItemDocument?.()?.id === documentId);
+      await conditionPromise(() => restored.view.loaded);
+      assert.equal(restored.getPath(), path.join(__dirname, "../../spec", "fixtures/sample.png"));
+      assert.equal(restored.getFileState(), "modified");
+      assert.deepEqual(color(restored.view), [0, 255, 0, 255]);
+      const frame = restored.document.historyManager.getCurrentState();
+      assert.equal(frame.blob.type, compact ? "image/webp" : "image/png");
+      assert.equal(restored.document.pixelBlob.type, "image/png");
+      assert.equal(restored.document.pixelBlob === frame.blob, !compact);
+    });
+  }
+
+  for (const undo of [false, true]) {
+    it(`keeps a pending disk conflict across recovery with ${undo ? "undone" : "unsaved"} edits`, async (t) => {
+      const filePath = path.join(globalThis.createTempDirectory("image-snapshot-"), "image.png");
+      fs.copyFileSync(path.join(__dirname, "../../spec", "fixtures/sample.png"), filePath);
+      const image = await lumine.workspace.open(filePath);
+      await image.file.ready;
+      await conditionPromise(() => image.view.loaded);
+      // Keep the delayed reload out of the capture, regardless of runner speed.
+      t.mock.method(image.view, "updateImageURI", async () => {});
+      const doc = image.document;
+      if (undo) {
+        await image.view.commitCanvas(pixels("red"));
+        assert.equal(await image.save(), true);
+      }
+      await image.view.commitCanvas(pixels("lime"));
+      if (undo) await image.view.undo();
+      const expected = color(image.view);
+      const original = doc.diskFingerprint();
+      doc.reconcileFile(true);
+      await doc.prepareSnapshot();
+      assert.equal(doc.serializePrepared().diskFingerprint, original);
+      assert.equal(image.getFileState(), undo ? "unmodified" : "modified");
+
+      if (undo) {
+        fs.unlinkSync(filePath);
+        await doc.prepareSnapshot();
+        assert.equal(doc.serializePrepared().fileState, "removed");
+        assert.equal(doc.serializePrepared().diskFingerprint, null);
+      }
+      fs.writeFileSync(
+        filePath,
+        Buffer.from(pixels("blue", 7).toDataURL().split(",")[1], "base64"),
+      );
+      fs.utimesSync(filePath, 1_600_000_000, 1_600_000_000);
+      doc.reconcileFile();
+      doc.reconcileFile(true);
+      assert.equal(doc.externalChangePending, true);
+      assert.notEqual(doc.diskFingerprint(), original);
+      const state = JSON.parse(JSON.stringify(await lumine.captureState()));
+      await lumine.deserialize(state);
+      const restored = lumine.workspace
+        .getPaneItems()
+        .find((item) => item.getPaneItemDocument?.()?.id === doc.id);
+      await conditionPromise(() => restored.view.loaded);
+      assert.equal(restored.getFileState(), "conflicted");
+      assert.deepEqual(color(restored.view), expected);
+      assert.equal(restored.view.historyManager.canRedo(), undo);
+    });
+  }
+
+  it("reuses settled history and invalidates a prepared snapshot on viewport and pixel changes", async (t) => {
     const image = await lumine.workspace.open(
       path.join(__dirname, "../../spec", "fixtures/sample.png"),
     );
     await conditionPromise(() => image.view.loaded);
-    image.view.historyManager.ensureInitialSaved(() => image.view.saveToHistory());
-    image.view.commitCanvas(pixels("lime"));
-    const documentId = image.document.id;
-    const state = JSON.parse(JSON.stringify(await lumine.captureState()));
-    await lumine.deserialize(state);
-    const restored = lumine.workspace
-      .getPaneItems()
-      .find((item) => item.getPaneItemDocument?.()?.id === documentId);
-    await conditionPromise(() => restored.view.loaded);
-    assert.equal(restored.getPath(), path.join(__dirname, "../../spec", "fixtures/sample.png"));
-    assert.equal(restored.getFileState(), "modified");
-    assert.deepEqual(color(restored.view), [0, 255, 0, 255]);
+    await image.view.commitCanvas(pixels("lime"));
+    const doc = image.document;
+    const history = doc.historyManager;
+    await doc.prepareSnapshot();
+    const original = doc.serializePrepared();
+    const lookup = t.mock.method(history, "blobFor");
+    await doc.prepareSnapshot();
+    assert.ok(doc.serializePrepared() === original, "Keep the unchanged snapshot");
+    assert.equal(lookup.mock.callCount(), 0);
+
+    history.updateCurrentState({ ...image.view.historyViewport(), zoom: 3 });
+    assert.equal(doc.isSnapshotCurrent(), false);
+    await doc.prepareSnapshot();
+    assert.equal(doc.serializePrepared().history.entries.at(-1).zoom, 3);
+
+    const queued = history.beginEntry(image.view.historyViewport(), { width: 2, height: 2 });
+    assert.ok(!doc.preparedSnapshot, "Discard stale pixels as soon as the history changes");
+    const token = doc.snapshotToken();
+    const capture = doc.prepareSnapshot();
+    history.settleEntry(queued, history.history[0].blob);
+    assert.equal(doc.isSnapshotCurrent(token), false);
+    await capture;
+    const result = doc.serializePrepared();
+    assert.equal(result.pixels, result.history.entries[0].dataUrl);
+    history.releaseEntry(queued);
+    assert.equal(doc.isSnapshotCurrent(), false);
   });
 
   it("preserves a restored pane's view state when the workspace saves during image decode", async (t) => {

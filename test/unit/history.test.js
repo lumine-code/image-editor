@@ -185,9 +185,38 @@ describe("the compact gate", () => {
     assert.equal(history.length, 2, "trims all the way down, not one per save");
     assert.equal(history.historyIndex, 1);
   });
+
+  it("respects a smaller user limit when compressing frames", () => {
+    const history = new HistoryManager({ maxHistorySize: 5, largeImagePixels: 100 });
+    const first = record(history, LARGE);
+    for (let i = 0; i < 5; i++) record(history, LARGE);
+    assert.equal(history.length, 5);
+    assert.equal(first.released, true);
+  });
 });
 
 describe("walking the history", () => {
+  it("keeps the oldest remaining edit dirty after evicting the original", async () => {
+    const changes = [];
+    const history = new HistoryManager({
+      maxHistorySize: 2,
+      onModifiedStateChange: (modified) => changes.push(modified),
+    });
+    record(history);
+    record(history);
+    record(history);
+    history.undo();
+    assert.equal(history.canUndo(), false);
+    assert.equal(history.isModified(), true);
+    assert.deepEqual(changes, [true]);
+
+    const restored = new HistoryManager();
+    restored.restoreSnapshot(await history.snapshot());
+    assert.equal(restored.isModified(), true);
+    restored.reset();
+    assert.equal(restored.isModified(), false);
+  });
+
   it("moves back and forward without falling off either end", () => {
     const history = new HistoryManager();
     const entries = [record(history), record(history), record(history)];
@@ -219,6 +248,43 @@ describe("walking the history", () => {
     assert.equal(entry.translateX, 5);
     assert.equal(entry.zoom, 3);
     assert.equal(entry.auto, false);
+  });
+});
+
+describe("workspace snapshots", () => {
+  it("captures the cursor, saved frame and viewport before waiting for pixels", async () => {
+    const history = new HistoryManager();
+    history.markSaved(record(history));
+    const pending = history.beginEntry(VIEW_STATE, SMALL);
+    const capture = history.snapshot();
+    history.updateCurrentState({ ...VIEW_STATE, zoom: 2 });
+    history.markSaved(pending);
+    history.undo();
+    history.settleEntry(pending, blobOf("late"));
+
+    const snapshot = await capture;
+    assert.equal(snapshot.index, 1);
+    assert.equal(snapshot.savedIndex, 0);
+    assert.equal(snapshot.entries[1].zoom, 1);
+    const restored = new HistoryManager();
+    restored.restoreSnapshot(snapshot);
+    const entry = restored.getCurrentState();
+    assert.equal(await entry.blob.text(), "late");
+    assert.equal(Object.hasOwn(entry, "dataUrl"), false);
+    assert.deepEqual(await restored.snapshot(), snapshot);
+  });
+
+  it("retries a failed blob read and shares successful encodings across captures", async (t) => {
+    const history = new HistoryManager();
+    const { blob } = record(history);
+    const read = t.mock.method(blob, "arrayBuffer");
+    read.mock.mockImplementationOnce(async () => {
+      throw new Error("Read failed");
+    });
+    await assert.rejects(history.snapshot(), /Read failed/);
+    const first = await history.snapshot();
+    assert.deepEqual(await history.snapshot(), first);
+    assert.equal(read.mock.callCount(), 2);
   });
 });
 
