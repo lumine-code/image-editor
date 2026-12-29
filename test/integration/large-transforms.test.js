@@ -1,0 +1,225 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+
+describe("large image edits", () => {
+  let items, main;
+  const width = 2049;
+  const height = 1953;
+
+  beforeEach(async () => {
+    window.attachToDOM(lumine.workspace.getElement());
+    main = (await lumine.packages.activatePackage("image-editor")).mainModule;
+    items = [];
+  });
+
+  afterEach(async () => {
+    for (const item of items) item.destroy();
+    await lumine.packages.deactivatePackage("image-editor");
+    await lumine.workspace.discardEditorWindows();
+  });
+
+  async function open(disk = false) {
+    const source = document.createElement("canvas");
+    source.width = width;
+    source.height = height;
+    const ctx = source.getContext("2d");
+    ctx.fillStyle = "#324667";
+    ctx.fillRect(0, 0, width - 5, height - 2);
+    ctx.clearRect(0, 0, 256, 256);
+    const tile = ctx.createImageData(256, 256);
+    for (let i = 0; i < 65536; i++) {
+      const color = i & 255;
+      tile.data.set([color, 255 - color, 171, i >> 8], i * 4);
+    }
+    ctx.putImageData(tile, 0, 0);
+    const url = source.toDataURL();
+    let item;
+    if (disk) {
+      const file = path.join(globalThis.createTempDirectory("image-turn-"), "corners.png");
+      fs.writeFileSync(file, Buffer.from(url.split(",")[1], "base64"));
+      item = await lumine.workspace.open(file);
+    } else {
+      item = await main.openFromDataUrl(url, "Transparent corners");
+    }
+    items.push(item);
+    await ready(item);
+    return item;
+  }
+
+  function ready(item) {
+    return conditionPromise(
+      () => item.view.loaded && item.view.refs.image.complete && !item.view.pixelSyncPromise,
+    );
+  }
+
+  function digest(image, matrix) {
+    const canvas = document.createElement("canvas");
+    canvas.width = matrix ? image.naturalHeight : image.naturalWidth;
+    canvas.height = matrix ? image.naturalWidth : image.naturalHeight;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (matrix) ctx.setTransform(...matrix);
+    ctx.drawImage(image, 0, 0);
+    const hash = createHash("sha256")
+      .update(ctx.getImageData(0, 0, canvas.width, canvas.height).data)
+      .digest("hex");
+    canvas.width = 0;
+    return hash;
+  }
+
+  it("preserves decoded pixels, uses warm pixels across turns and records the original for undo", async (t) => {
+    const item = await open(true);
+    const view = item.view;
+    const doc = item.document;
+    doc.historyManager.largeImagePixels = 8e6;
+    const original = digest(view.refs.image);
+    const rotated = digest(view.refs.image, [0, 1, -1, 0, height, 0]);
+    const TransformWorker = require("../../lib/transform-worker");
+    const transform = t.mock.method(TransformWorker.prototype, "run");
+    await view.rotate(90);
+    assert.equal(transform.mock.callCount(), 1);
+    assert.equal(transform.mock.calls[0].arguments[0].bitmap.width, 0);
+    const worker = doc.transformWorker.worker;
+    assert.ok(worker, "keep a warm transform worker");
+    assert.equal(view.refs.image.naturalWidth, height);
+    assert.equal(digest(view.refs.image), rotated);
+    assert.equal(doc.historyManager.length, 2);
+    await view.rotate(-90);
+    assert.equal(transform.mock.calls[1].arguments[0].reuse, true);
+    assert.ok(doc.transformWorker.worker === worker, "same worker for consecutive edits");
+    assert.equal(digest(view.refs.image), original);
+    await view.undo();
+    assert.equal(digest(view.refs.image), rotated);
+    await view.undo();
+    assert.equal(digest(view.refs.image), original);
+    await view.redo();
+    assert.equal(digest(view.refs.image), rotated);
+    await view.flipHorizontal();
+    assert.equal(transform.mock.calls[2].arguments[0].reuse, false);
+    await view.flipVertical();
+    await view.rotate(90);
+    assert.equal(digest(view.refs.image), original);
+    const terminate = t.mock.method(worker, "terminate");
+    item.destroy();
+    assert.equal(terminate.mock.callCount(), 1);
+  });
+
+  it("never reuses a cancelled result, even if its transformation has finished", async (t) => {
+    const item = await open();
+    const view = item.view;
+    await view.flipHorizontal();
+    const expected = digest(view.refs.image, [0, 1, -1, 0, height, 0]);
+    const revision = item.document.pixelRevision;
+    const gate = gateWorker(t);
+    const cancelled = view.flipVertical();
+    await gate.entered;
+    try {
+      assert.equal(item.document.operationQueue.cancel(), true);
+    } finally {
+      gate.release();
+      await cancelled;
+    }
+    assert.equal(item.document.pixelRevision, revision);
+    await view.rotate(90);
+    assert.equal(digest(view.refs.image), expected);
+  });
+
+  it("terminates a pending transform with its last owner, including a late ready message", async (t) => {
+    const item = await open();
+    const workers = [];
+    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- Chromium worker in Electron.
+    const Worker = window.Worker;
+    t.mock.method(window, "Worker", function (url) {
+      const worker = new Worker(url);
+      t.mock.method(worker, "postMessage", () => {});
+      t.mock.method(worker, "terminate");
+      workers.push(worker);
+      return worker;
+    });
+    const doc = item.document;
+    const publish = t.mock.method(doc, "publishPixels");
+    const edit = item.view.rotate(90);
+    await conditionPromise(() => workers.length === 1, "pending image worker");
+    item.destroy();
+    await edit;
+    const [worker] = workers;
+    worker.dispatchEvent(new MessageEvent("message", { data: "ready" }));
+    assert.equal(worker.terminate.mock.callCount(), 1);
+    assert.equal(doc.operationQueue.running, null);
+    assert.equal(doc.historyManager.length, 0);
+    assert.equal(publish.mock.callCount(), 0);
+  });
+
+  function gateWorker(t) {
+    // Let the real worker finish, holding publication until the test releases it.
+    const entered = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const TransformWorker = require("../../lib/transform-worker");
+    const run = TransformWorker.prototype.run;
+    t.mock.method(TransformWorker.prototype, "run", async function (...args) {
+      const data = await run.apply(this, args).catch((error) => {
+        entered.reject(error);
+        throw error;
+      });
+      entered.resolve(data);
+      await gate.promise;
+      return data;
+    });
+    return { entered: entered.promise, release: gate.resolve };
+  }
+
+  it("cancels before publication, preserving the old image, selection and viewport", async (t) => {
+    const item = await open();
+    const view = item.view;
+    const doc = item.document;
+    await view.selectAll();
+    const old = view.refs.image.src;
+    const viewport = view.capturePaneViewState();
+    const revision = doc.pixelRevision;
+    const gate = gateWorker(t);
+    const edit = view.rotate(90);
+    const result = await gate.entered;
+    try {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      assert.equal(view.refs.image.src, old);
+      assert.deepEqual(view.capturePaneViewState(), viewport);
+      assert.equal(doc.operationQueue.cancel(), true);
+    } finally {
+      gate.release();
+      await edit;
+    }
+    assert.equal(result.output.width, 0);
+    assert.equal(result.original.width, 0);
+    assert.equal(doc.pixelRevision, revision);
+    assert.equal(doc.historyManager.length, 0);
+    assert.deepEqual(view.capturePaneViewState(), viewport);
+  });
+
+  it("publishes to a surviving split after its source closes and settles compact history", async (t) => {
+    const item = await open();
+    const { item: copy } = await lumine.workspace.copyPaneItem(item, { splitDirection: "right" });
+    items.push(copy);
+    await ready(copy);
+    const doc = item.document;
+    const expected = digest(copy.view.refs.image, [0, 1, -1, 0, height, 0]);
+    const gate = gateWorker(t);
+    const edit = item.view.rotate(90);
+    await gate.entered;
+    try {
+      item.destroy();
+    } finally {
+      gate.release();
+    }
+    await edit;
+    await ready(copy);
+    assert.equal(digest(copy.view.refs.image), expected);
+    assert.equal(doc.historyManager.length, 2);
+    for (const entry of doc.historyManager.history) {
+      assert.equal((await doc.historyManager.blobFor(entry)).type, "image/webp");
+    }
+    await copy.view.undo();
+    assert.equal(copy.view.refs.image.naturalWidth, width);
+  });
+});
