@@ -4,41 +4,6 @@ const path = require("path");
 
 const paths = require("../../lib/paths");
 
-describe("encodeFileURL", () => {
-  it("turns backslashes into forward slashes", () => {
-    assert.equal(paths.encodeFileURL("C:\\Data\\Photos\\a.png"), "file://C:/Data/Photos/a.png");
-  });
-
-  it("escapes the question mark, so an appended query stays unambiguous", () => {
-    const url = paths.encodeFileURL("C:\\Data\\od?d\\x.jpg");
-    assert.equal(url, "file://C:/Data/od%3Fd/x.jpg");
-    assert.equal(url.indexOf("?"), -1, "no bare ? survives into the path");
-    assert.equal(`${url}?v=1-2`.split("?").length, 2, "exactly one query separator");
-  });
-
-  it("escapes the hash, so a path containing one does not read as a fragment", () => {
-    assert.equal(paths.encodeFileURL("/home/u/img #1.png"), "file:///home/u/img%20%231.png");
-  });
-
-  it("percent-encodes spaces and non-ASCII", () => {
-    assert.equal(
-      paths.encodeFileURL("C:\\Data\\zaz\u00f3\u0142\u0107.png"),
-      "file://C:/Data/zaz%C3%B3%C5%82%C4%87.png",
-    );
-  });
-
-  it("leaves the characters encodeURI considers safe alone", () => {
-    assert.equal(paths.encodeFileURL("/tmp/a+b&c=d,e.png"), "file:///tmp/a+b&c=d,e.png");
-  });
-
-  it("handles a UNC path", () => {
-    assert.equal(
-      paths.encodeFileURL("\\\\server\\share\\pic.png"),
-      "file:////server/share/pic.png",
-    );
-  });
-});
-
 describe("normalizePathKey", () => {
   it("folds Windows case and preserves POSIX case", () => {
     const first = paths.normalizePathKey("C:/Data/A.PNG");

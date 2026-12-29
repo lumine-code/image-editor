@@ -51,6 +51,12 @@ describe("image-editor", () => {
       assert.equal(item.getPath(), samplePath);
       assert.equal(item.getTitle(), "sample.png");
       assert.equal(item.getURI(), samplePath);
+      const image = item.view.refs.image;
+      await pollUntil(() => image.complete && image.naturalWidth > 0);
+      assert.equal(image.src.split("?")[0], lumine.application.getMediaURL(samplePath));
+      const context = document.createElement("canvas").getContext("2d");
+      context.drawImage(image, 0, 0);
+      assert.equal(context.getImageData(0, 0, 1, 1).data.length, 4);
     });
 
     it("does not intercept non-image URIs", async () => {

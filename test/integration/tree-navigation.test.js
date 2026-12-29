@@ -193,7 +193,7 @@ describe("image-editor tree directory navigation", () => {
   });
 
   describe("wheel navigation during decoding", () => {
-    let release, started, next, previous, scrollMode, service;
+    let release, waitForDecode, next, previous, scrollMode, service;
 
     function afterPaint() {
       return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -216,15 +216,17 @@ describe("image-editor tree directory navigation", () => {
 
       const gate = Promise.withResolvers();
       release = gate.resolve;
-      const first = Promise.withResolvers();
-      started = first.promise;
       const prototype = view.window.HTMLImageElement.prototype;
       const decode = prototype.decode;
-      let held = false;
+      const copyURL = lumine.application.getMediaURL(copy);
+      let held;
+      waitForDecode = async () => {
+        await conditionPromise(() => held != null, "decoding the next image");
+        return held;
+      };
       testContext.mock.method(prototype, "decode", async function () {
-        if (!held && this.src.includes("Copy.png")) {
-          held = true;
-          first.resolve(this);
+        if (!held && this.src.split("?")[0] === copyURL) {
+          held = this;
           await gate.promise;
         }
         return decode.call(this);
@@ -248,7 +250,7 @@ describe("image-editor tree directory navigation", () => {
       const { src } = displayed;
       const transform = displayed.style.transform;
       const loading = scroll(1);
-      assert.notEqual(await started, displayed);
+      assert.notEqual(await waitForDecode(), displayed);
       await afterPaint();
       assert.equal(image.getPath(), original);
       assert.equal(displayed.src, src);
@@ -271,7 +273,7 @@ describe("image-editor tree directory navigation", () => {
       const changes = [];
       leases.push(image.onDidChangePath((file) => changes.push(file)));
       const slow = scroll(1);
-      await started;
+      await waitForDecode();
       assert.equal(await scroll(1), true);
       release();
       assert.equal(await slow, false);
@@ -286,7 +288,7 @@ describe("image-editor tree directory navigation", () => {
       lumine.config.set("image-editor.scrollCycle", false);
       try {
         const slow = scroll(1);
-        await started;
+        await waitForDecode();
         service.change([original, last, copy]);
         await scroll(1);
         assert.equal(image.getPath(), original);
@@ -305,7 +307,7 @@ describe("image-editor tree directory navigation", () => {
       const originalFile = image.file;
       const source = testContext.mock.method(view, "setImageSource");
       const slow = scroll(1);
-      await started;
+      await waitForDecode();
       await scroll(-1);
       release();
       assert.equal(await slow, false);

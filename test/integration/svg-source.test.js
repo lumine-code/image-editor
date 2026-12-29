@@ -44,7 +44,7 @@ describe("SVG source changes", () => {
     assert.equal(await view.loadImageFromNavigation(next, { pending: true }), true);
     assert.equal(reads.length, 1);
     assert.equal(reads[0].mock.callCount(), 0);
-    assert.ok(view.refs.image.src.startsWith("file:"));
+    assert.equal(view.refs.image.src.split("?")[0], lumine.application.getMediaURL(next));
     assert.equal(view.canvasPool.size, 0);
     assert.equal(canvas.width, 0);
   });
