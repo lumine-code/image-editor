@@ -198,6 +198,17 @@ describe("applyHueShift", () => {
     filters.applyHueShift(subject, 90);
     assert.deepEqual([...subject.data], [128, 128, 128, 255]);
   });
+
+  it("preserves HSL rounding at half steps and across the hue boundary", () => {
+    // At 30 degrees floating-point interpolation rounds to both 127 and 128.
+    const primaries = img([255, 0, 0, 1, 0, 255, 0, 2, 0, 0, 255, 3]);
+    filters.applyHueShift(primaries, 30);
+    assert.deepEqual([...primaries.data], [255, 128, 0, 1, 0, 255, 127, 2, 127, 0, 255, 3]);
+
+    const mixed = img([200, 113, 100, 77, 39, 47, 105, 24, 128, 128, 128, 255]);
+    filters.applyHueShift(mixed, -75);
+    assert.deepEqual([...mixed.data], [188, 100, 200, 77, 39, 105, 81, 24, 128, 128, 128, 255]);
+  });
 });
 
 describe("applyPosterize", () => {
@@ -257,6 +268,27 @@ describe("autoAdjustColors", () => {
     assert.deepEqual([...subject.data], [77, 77, 77, 255, 77, 77, 77, 128]);
   });
 
+  it("matches direct channel stretching including half-even rounding and a flat channel", () => {
+    const subject = img(new Uint8ClampedArray(256 * 4));
+    const expected = new Uint8ClampedArray(subject.data.length);
+    for (let v = 0; v < 256; v++) {
+      const r = 10 + Math.min(v, 150);
+      const g = Math.max(27, v);
+      subject.data.set([r, g, 43, v], 4 * v);
+      expected.set([((r - 10) * 255) / 150, ((g - 27) * 255) / 228, 43, v], 4 * v);
+    }
+    filters.autoAdjustColors(subject);
+    assert.deepEqual(subject.data, expected);
+  });
+
+  it("stops reading once all three channels span the full range", () => {
+    const data = [0, 255, 42, 0, 255, 20, 0, 127, 35, 0, 255, 255, 1, 2, 3, 4];
+    Object.defineProperty(data, 12, {
+      get: () => assert.fail("read past the last required pixel"),
+    });
+    filters.autoAdjustColors({ data });
+  });
+
   it("is idempotent once every channel spans the range", () => {
     const source = noise(8, 8, 9);
     const once = img(source.data);
@@ -303,6 +335,17 @@ describe("applySharpenKernel", () => {
         reference(source.data, width, height, strength),
       );
       assert.equal(worst, 0, `strength ${strength} differs at byte ${at}`);
+    }
+  });
+
+  it("keeps the original neighbours across bands and at a partial last band", () => {
+    const width = 17;
+    for (const height of [1, 2, 3, 34, 35, 66, 67, 100]) {
+      const source = noise(width, height, 5678);
+      const expected = source.data.slice();
+      filters.applySharpenKernelRows(expected, source.data, width, height, 0.7, 0, height);
+      filters.applySharpenKernel(source, width, height, 0.7);
+      assert.deepEqual(source.data, expected, `height ${height}`);
     }
   });
 
