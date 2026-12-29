@@ -11,6 +11,10 @@ test("moves complete pixels across tile boundaries and partial rows", () => {
     [37, 1],
     [32, 64],
     [73, 35],
+    [127, 7],
+    [128, 8],
+    [129, 9],
+    [257, 17],
   ]) {
     const source = Uint32Array.from({ length: width * height }, (_, i) => 0x80a50000 + i);
     for (const [operation, degrees, coordinates] of [
@@ -95,6 +99,83 @@ test("transfers a cold bitmap, reuses the worker and retires it only while idle"
   assert.equal(worker.terminate.mock.callCount(), 0);
   tick(1);
   assert.equal(worker.terminate.mock.callCount(), 1);
+});
+
+test("starts the worker before capture and transfers the bitmap only when available", async (t) => {
+  const { client, workers, bitmap, tick } = setup(t);
+  const capture = Promise.withResolvers();
+  const job = client.run(
+    {
+      capture() {
+        assert.equal(workers.length, 1);
+        return capture.promise;
+      },
+    },
+    new AbortController().signal,
+  );
+  const [worker] = workers;
+  assert.equal(worker.postMessage.mock.callCount(), 0);
+  tick(90);
+  worker.reply("ready");
+  const input = bitmap();
+  capture.resolve(input);
+  await capture.promise;
+  const [request, transfer] = worker.postMessage.mock.calls[0].arguments;
+  assert.equal(request.capture, undefined);
+  assert.ok(request.bitmap === input && transfer[0] === input);
+  worker.reply({ output: bitmap() });
+  await job;
+});
+
+test("releases late pixels and ignores old capture errors after cancellation", async (t) => {
+  const { client, workers, bitmap, run } = setup(t);
+  for (const fail of [false, true]) {
+    const capture = Promise.withResolvers();
+    const controller = new AbortController();
+    const job = client.run({ capture: () => capture.promise }, controller.signal);
+    const old = workers.at(-1);
+    const sent = old.postMessage.mock.callCount();
+    controller.abort();
+    await assert.rejects(job, { name: "AbortError" });
+    const next = run();
+    const worker = workers.at(-1);
+    const late = bitmap();
+    if (fail) capture.reject(new Error("Late failure"));
+    else capture.resolve(late);
+    await Promise.allSettled([capture.promise]);
+    assert.equal(late.close.mock.callCount(), fail ? 0 : 1);
+    assert.equal(old.postMessage.mock.callCount(), sent);
+    assert.equal(worker.postMessage.mock.callCount(), 1);
+    assert.equal(worker.terminate.mock.callCount(), 0);
+    worker.reply("ready");
+    worker.reply({ output: bitmap() });
+    await next;
+  }
+});
+
+test("retires a failed capture or transfer without leaving an unowned bitmap", async (t) => {
+  const { client, workers, bitmap } = setup(t);
+  const input = bitmap();
+  const signal = new AbortController().signal;
+  await assert.rejects(
+    client.run(
+      {
+        capture: async () => {
+          throw new Error("Capture failed");
+        },
+      },
+      signal,
+    ),
+    /Capture failed/,
+  );
+  const job = client.run({ capture: async () => input }, signal);
+  workers[1].postMessage.mock.mockImplementation(() => {
+    throw new Error("Transfer failed");
+  });
+  await assert.rejects(job, /Transfer failed/);
+  assert.equal(input.close.mock.callCount(), 1);
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  for (const worker of workers) assert.equal(worker.terminate.mock.callCount(), 1);
 });
 
 test("a cancelled worker cannot signal readiness or supply a replacement's pixels", async (t) => {

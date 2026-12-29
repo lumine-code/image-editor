@@ -78,9 +78,12 @@ describe("large image edits", () => {
     const rotated = digest(view.refs.image, [0, 1, -1, 0, height, 0]);
     const TransformWorker = require("../../lib/transform-worker");
     const transform = t.mock.method(TransformWorker.prototype, "run");
+    const capture = t.mock.method(window, "createImageBitmap");
     await view.rotate(90);
     assert.equal(transform.mock.callCount(), 1);
-    assert.equal(transform.mock.calls[0].arguments[0].bitmap.width, 0);
+    const input = capture.mock.calls.find((call) => call.arguments[0] === view.refs.image);
+    assert.ok(input, "capture the displayed file");
+    assert.equal((await input.result).width, 0);
     const worker = doc.transformWorker.worker;
     assert.ok(worker, "keep a warm transform worker");
     assert.equal(view.refs.image.naturalWidth, height);
@@ -123,6 +126,35 @@ describe("large image edits", () => {
     }
     assert.equal(item.document.pixelRevision, revision);
     await view.rotate(90);
+    assert.equal(digest(view.refs.image), expected);
+  });
+
+  it("allows another turn while a cancelled disk capture is still pending", async (t) => {
+    const item = await open(true);
+    const view = item.view;
+    const doc = item.document;
+    const expected = digest(view.refs.image, [0, -1, 1, 0, 0, width]);
+    const snapshot = window.createImageBitmap.bind(window);
+    const held = Promise.withResolvers();
+    const capture = t.mock.method(window, "createImageBitmap");
+    capture.mock.mockImplementationOnce(() => held.promise);
+    const revision = doc.pixelRevision;
+    const cancelled = view.rotate(90);
+    assert.equal(capture.mock.callCount(), 1);
+    const worker = doc.transformWorker.worker;
+    const late = await snapshot(view.refs.image);
+    try {
+      assert.equal(doc.operationQueue.cancel(), true);
+      await cancelled;
+      assert.equal(doc.pixelRevision, revision);
+      await view.rotate(-90);
+      assert.ok(doc.transformWorker.worker !== worker, "restart after a cancelled capture");
+    } finally {
+      held.resolve(late);
+    }
+    await conditionPromise(() => late.width === 0, "discard cancelled bitmap");
+    assert.equal(doc.pixelRevision, revision + 1);
+    assert.equal(doc.historyManager.length, 2);
     assert.equal(digest(view.refs.image), expected);
   });
 
