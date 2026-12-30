@@ -134,6 +134,30 @@ describe("image canvas pool", () => {
     assert.equal(ctx.getContextAttributes().willReadFrequently, true);
   });
 
+  it("evicts the oldest idle surface across tabs while leaving borrowed pixels intact", () => {
+    const idle = new CanvasPool.IdleCanvases(20);
+    const a = new CanvasPool(3, 20, idle);
+    const b = new CanvasPool(3, 20, idle);
+    const c = new CanvasPool(3, 20, idle);
+    const first = a.getCanvas(3, 4);
+    const second = b.getCanvas(2, 4);
+    a.returnCanvas(first);
+    b.returnCanvas(second);
+    const held = a.getCanvas(4, 4);
+    assert.ok(held === first, "reused first canvas");
+    const third = c.getCanvas(4, 4);
+    c.returnCanvas(third);
+    assert.equal(second.width, 0);
+    assert.equal(b.size, 0);
+    assert.equal(held.width, 4);
+    a.returnCanvas(held);
+    assert.equal(third.width, 0);
+    assert.equal(idle.total, 16);
+    a.clear();
+    assert.equal(idle.total, 0);
+    assert.equal(idle.owners.size, 0);
+  });
+
   it("bounds retained pixels and rejects late returns after changing documents", () => {
     const pool = new CanvasPool(3, 20);
     const old = pool.getCanvas(4, 4);
