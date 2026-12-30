@@ -194,7 +194,6 @@
     position: relative;
     cursor: default;
     background-color: var(--app-background-color);
-    anchor-scope: --image-editor-image;
 
     &.grabbing {
       cursor: grabbing;
@@ -207,7 +206,6 @@
     img {
       display: block;
       position: absolute;
-      anchor-name: --image-editor-image;
       transform-origin: 0 0;
       pointer-events: none;
       /* Let events pass through to container for panning */
@@ -218,11 +216,24 @@
 
     .image-frame {
       position: absolute;
-      position-anchor: --image-editor-image;
-      inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
-      position-visibility: anchors-visible;
-      outline: 1px solid var(--base-border-color);
+      inset: 0;
       pointer-events: none;
+    }
+
+    .image-frame-edge {
+      position: absolute;
+      left: 0;
+      top: 0;
+      /* Unlike a 1px box, a CSS border is snapped to a whole number of
+         device pixels even at fractional window zoom. Paint its border box. */
+      width: 0;
+      height: 0;
+      border: solid transparent;
+      border-width: 1px 0 0 1px;
+      background-color: var(--base-border-color);
+      transform: scale(0);
+      transform-origin: 0 0;
+      will-change: transform;
     }
 
     .selection-box {

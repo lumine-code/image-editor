@@ -7,7 +7,7 @@ describe("Image selection gestures", () => {
 
   beforeEach(async () => {
     window.attachToDOM(lumine.workspace.getElement());
-    const pack = await lumine.packages.activatePackage(path.resolve(__dirname, "../../spec", ".."));
+    const pack = await lumine.packages.activatePackage("image-editor");
     item = await lumine.workspace.open(path.join(pack.path, "spec", "fixtures", "sample.png"));
     view = item.view;
     container = view.refs.imageContainer;
@@ -22,7 +22,13 @@ describe("Image selection gestures", () => {
     await lumine.fileWatchClient.settlePendingTeardown();
   });
 
-  function mouse(type, x, buttons = 1, target = container, { y = x, button = 0 } = {}) {
+  function mouse(
+    type,
+    x,
+    buttons = 1,
+    target = container,
+    { y = x, button = 0, movementX = 0 } = {},
+  ) {
     const { left, top } = container.getBoundingClientRect();
     target.dispatchEvent(
       new MouseEvent(type, {
@@ -32,8 +38,7 @@ describe("Image selection gestures", () => {
         buttons,
         clientX: left + x,
         clientY: top + y,
-        movementX: 10,
-        movementY: 10,
+        movementX,
       }),
     );
   }
@@ -53,6 +58,51 @@ describe("Image selection gestures", () => {
       assert.equal(resized.width, 130);
       assert.equal(resized.height, 130);
     }
+  });
+
+  it("keeps the grab offset inside a reversed selection's grip through a zero-motion sample and release", () => {
+    view.disableAutoZoom();
+    view.zoom = 2.5;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    mouse("mousedown", 120);
+    mouse("mouseup", 20, 0);
+    const box = view.refs.selectionBox;
+    const corner = view.refs.handleSE;
+    const bounds = corner.getBoundingClientRect();
+    const containerBounds = container.getBoundingClientRect();
+    assert.ok(bounds.width > 0 && bounds.height > 0, "grip must be mounted");
+    const x = Math.floor(bounds.x + bounds.width / 2 - containerBounds.x);
+    const y = Math.floor(bounds.y + bounds.height / 2 - containerBounds.y);
+    const before = box.getBoundingClientRect();
+    mouse("mousedown", x, 1, corner, { y });
+    mouse("mousemove", x, 1, corner, { y, movementX: 20 });
+    assert.equal(box.getBoundingClientRect().width, before.width);
+    mouse("mousemove", x + 7, 1, window, { y: y + 11 });
+    assert.equal(box.getBoundingClientRect().width, before.width + 7);
+    assert.equal(box.getBoundingClientRect().height, before.height + 11);
+    mouse("mouseup", x + 15, 0, window, { y: y + 5 });
+    const after = box.getBoundingClientRect();
+    assert.equal(after.left, before.left);
+    assert.equal(after.top, before.top);
+    assert.equal(after.width, before.width + 15);
+    assert.equal(after.height, before.height + 5);
+  });
+
+  it("keeps the grabbed edge under the same point during a right-button resize across its opposite edge", () => {
+    mouse("mousedown", 20);
+    mouse("mouseup", 120, 0);
+    const box = view.refs.selectionBox;
+    const before = box.getBoundingClientRect();
+    mouse("mousedown", 70, 2, view.refs.edgeN, { button: 2, y: 22 });
+    mouse("mouseup", 110, 2, window, { button: 0, y: 90 });
+    assert.equal(view.mouseHandler.resizing, true);
+    mouse("mouseup", 95, 0, window, { button: 2, y: 146 });
+    const after = box.getBoundingClientRect();
+    assert.equal(after.top, before.bottom);
+    assert.equal(after.height, 24);
+    assert.equal(after.left, before.left);
+    assert.equal(after.width, before.width);
   });
 
   function beginZoom(t, fit = false) {
@@ -139,7 +189,7 @@ describe("Image selection gestures", () => {
       const buttons = button === 1 ? 4 : 2;
       mouse("mousedown", 20, buttons, container, { button });
       mouse("mousemove", 60, buttons);
-      const delta = button === 1 ? view.mouseHandler.middlePan.velocityX * 0.016 : 10;
+      const delta = button === 1 ? view.mouseHandler.middlePan.velocityX * 0.016 : 40;
       frames.at(-1)(176);
       mouse("mouseup", 60, 0, window, { button });
       late(240);
@@ -220,6 +270,21 @@ describe("Image selection gestures", () => {
     }
   });
 
+  it("reports the covered pixel at both sides of a magnified image", (t) => {
+    view.disableAutoZoom();
+    view.zoom = 50;
+    view.translateX = view.translateY = 110;
+    view.updateTransform({ immediate: true });
+    const points = [];
+    const lease = view.onMousePosition((point) => points.push(point));
+    t.after(() => lease.dispose());
+    for (const x of [109, 110, 159, 160, 209, 210]) mouse("mousemove", x, 0);
+    assert.deepEqual(
+      points,
+      [null, 0, 0, 1, 1, null].map((n) => ({ imgX: n, imgY: n })),
+    );
+  });
+
   it("uses one geometry read for a drag sample and keeps tracking outside the image", (t) => {
     const position = t.mock.fn();
     const lease = view.onMousePosition(position);
@@ -278,6 +343,26 @@ describe("Image selection gestures", () => {
     mouse("mouseup", 120, 0);
   });
 
+  it("uses the CSS displacement from the press to start and move a selection", () => {
+    mouse("mousedown", 20);
+    mouse("mousemove", 22, 1, container, { y: 20, movementX: 50 });
+    assert.equal(view.selectionVisible, false);
+    mouse("mousemove", 20, 1, container, { movementX: -50 });
+    assert.equal(view.selectionVisible, false);
+    mouse("mouseup", 120, 0);
+    const box = view.refs.selectionBox;
+    const before = box.getBoundingClientRect();
+    mouse("mousedown", 70);
+    mouse("mousemove", 72, 1, container, { y: 70, movementX: 10 });
+    assert.equal(box.getBoundingClientRect().left, before.left);
+    mouse("mouseup", 77, 0, window, { y: 68 });
+    const after = box.getBoundingClientRect();
+    assert.equal(after.left, before.left + 7);
+    assert.equal(after.top, before.top - 2);
+    assert.equal(after.width, before.width);
+    assert.equal(after.height, before.height);
+  });
+
   it("commits the final movement and resize exactly once on release", () => {
     mouse("mousedown", 20);
     mouse("mousemove", 120);
@@ -319,6 +404,29 @@ describe("Image selection gestures", () => {
     const second = view.translateX;
     pan("mouseup", 55, 0);
     assert.equal(view.translateX, second);
+  });
+
+  it("includes the first small right-button movement and reverses exactly before the frame", (t) => {
+    const before = { x: view.translateX, y: view.translateY };
+    const frames = [];
+    t.mock.method(view.window, "requestAnimationFrame", (cb) => frames.push(cb) - 1);
+    mouse("mousedown", 40, 2, container, { button: 2 });
+    mouse("mousemove", 42, 2, window, { y: 43, movementX: 200 });
+    assert.equal(view.translateX, before.x);
+    assert.equal(view.translateY, before.y);
+    assert.equal(view.auto, true);
+    mouse("mousemove", 45, 2, window, { y: 44 });
+    assert.equal(view.translateX, before.x + 5);
+    assert.equal(view.translateY, before.y + 4);
+    mouse("mousemove", 45, 2, window, { y: 44, movementX: 100 });
+    assert.equal(view.translateX, before.x + 5);
+    mouse("mouseup", 40, 0, window, { button: 2 });
+    assert.equal(view.translateX, before.x);
+    assert.equal(view.translateY, before.y);
+    assert.equal(frames.length, 1);
+    frames[0](100);
+    assert.equal(view.renderedTransform.translateX, before.x);
+    assert.equal(view.renderedTransform.translateY, before.y);
   });
 
   it("retires the selection grip when another tab covers a nonfocused split", () => {

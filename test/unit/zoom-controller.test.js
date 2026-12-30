@@ -2,6 +2,36 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const ZoomController = require("../../lib/zoom-controller");
 
+describe("anchored zoom", () => {
+  it("uses smaller pixel impulses without changing the notch step", () => {
+    const zoom = new ZoomController();
+    assert.equal(zoom.wheelZoom(-120, true), 1.2);
+    assert.equal(zoom.wheelZoom(-1, false), 1.2);
+    for (let i = 0; i < 10; i++) zoom.setZoom(zoom.wheelZoom(-10, true));
+    assert.ok(Math.abs(zoom.zoom - 1.2) < 1e-12);
+    zoom.setZoom(zoom.wheelZoom(100, true));
+    assert.ok(Math.abs(zoom.zoom - 1) < 1e-12);
+    assert.ok(zoom.wheelZoom(-0.25, true) < 1.001);
+  });
+
+  it("uses the displayed pixel as its anchor when the target is ahead or clamped", () => {
+    const zoom = new ZoomController();
+    zoom.setZoom(4);
+    const shown = { translateX: -16, translateY: 48, zoom: 2 };
+    for (const [input, expected] of [
+      [5, 5],
+      [120, 100],
+      [0, 0.001],
+    ]) {
+      const target = zoom.calculateZoomToPoint(input, 400, 200, shown);
+      assert.equal(target.zoom, expected);
+      assert.equal(target.translateX + 208 * target.zoom, 400);
+      assert.equal(target.translateY + 76 * target.zoom, 200);
+    }
+    assert.equal(zoom.zoom, 4);
+  });
+});
+
 describe("preset zoom levels", () => {
   it("advances and reverses through the menu presets", () => {
     const controller = new ZoomController();

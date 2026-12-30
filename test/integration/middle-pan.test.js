@@ -48,6 +48,37 @@ describe("image editor middle-button panning", () => {
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
+  it("does not latch on a distant middle release without a preceding move", () => {
+    mouse(container, "mousedown", { buttons: 4 });
+    mouse(window, "mouseup", { clientY: 165 });
+    assert.equal(view.mouseHandler.middlePan, null);
+    assert.equal(container.classList.contains("middle-autopan"), false);
+    assert.equal(view.auto, true);
+  });
+
+  it("keeps a held middle drag through another button and never counts time before the drag", (t) => {
+    const [x, y] = transform();
+    const frames = [];
+    t.mock.method(view.window, "requestAnimationFrame", (cb) => frames.push(cb) - 1);
+    t.mock.method(view.window, "cancelAnimationFrame", () => {});
+    t.mock.method(view.window.performance, "now", () => 100);
+    mouse(container, "mousedown", { buttons: 4 });
+    mouse(container, "mousedown", { button: 2, buttons: 6 });
+    mouse(window, "mouseup", { button: 2, buttons: 4 });
+    assert.ok(view.mouseHandler.middlePan, "middle press should still own the gesture");
+    mouse(window, "mousemove", { buttons: 4, clientX: 240 });
+    const rate = view.mouseHandler.middlePan.velocityX;
+    frames.shift()(95);
+    assert.equal(view.translateX, x);
+    frames.shift()(116);
+    assert.equal(view.translateX, x + rate * 0.016);
+    assert.equal(view.translateY, y);
+    mouse(window, "mouseup", { clientX: 240 });
+    assert.equal(view.mouseHandler.middlePan, null);
+    frames.shift()(132);
+    assert.equal(view.translateX, x + rate * 0.016);
+  });
+
   it("ignores callbacks already queued when the gesture pauses or stops", (t) => {
     middleClick();
     const handler = view.mouseHandler;

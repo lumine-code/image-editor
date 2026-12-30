@@ -136,25 +136,52 @@ describe("image-editor", () => {
     await pollUntil(() => view.loaded && image.complete && image.naturalWidth > 0);
     view.element.style.setProperty("--base-border-color", "rgb(10, 20, 30)");
     const frame = imageContainer.querySelector(".image-frame");
-    const style = getComputedStyle(frame);
-    assert.equal(style.outlineColor, "rgb(10, 20, 30)");
-    assert.equal(style.pointerEvents, "none");
+    const edges = Array.from(frame.children);
+    assert.equal(edges.length, 4);
+    for (const edge of edges) {
+      const style = getComputedStyle(edge);
+      assert.equal(style.backgroundColor, "rgb(10, 20, 30)");
+      assert.equal(style.pointerEvents, "none");
+    }
 
     for (const [zoom, x, y] of [
       [0.75, 15, 20],
       [2, 30, 45],
+      [3.7, 18.3, 21.65],
+      [12.5, -5.2, 9.1],
     ]) {
       view.zoom = zoom;
       view.translateX = x;
       view.translateY = y;
       view.updateTransform({ immediate: true });
       const imageBounds = image.getBoundingClientRect();
-      const frameBounds = frame.getBoundingClientRect();
-      for (const edge of ["top", "right", "bottom", "left"]) {
-        assert.ok(Math.abs(frameBounds[edge] - imageBounds[edge]) < 0.5 * 10 ** -1);
+      const [top, bottom, left, right] = edges.map((edge) => edge.getBoundingClientRect());
+      const ratio = window.devicePixelRatio;
+      const stroke = Math.max(1, Math.floor(ratio)) / ratio;
+      for (const size of [top.height, bottom.height, left.width, right.width])
+        assert.ok(Math.abs(size - stroke) < 0.001, "constant physical stroke");
+      for (const [actual, expected] of [
+        [left.right, imageBounds.left],
+        [right.left, imageBounds.right],
+        [top.bottom, imageBounds.top],
+        [bottom.top, imageBounds.bottom],
+      ])
+        assert.ok(
+          Math.abs(actual - expected) * ratio <= 0.501,
+          "frame follows the nearest device pixel",
+        );
+      for (const side of [left, right]) {
+        assert.ok(Math.abs(side.top - top.bottom) < 0.001, "top corner meets the side");
+        assert.ok(Math.abs(side.bottom - bottom.top) < 0.001, "bottom corner meets the side");
       }
-      assert.equal(style.outlineWidth, "1px");
+      for (const edge of [top, bottom]) {
+        assert.ok(Math.abs(edge.left - left.left) < 0.001, "left corner covered");
+        assert.ok(Math.abs(edge.right - right.right) < 0.001, "right corner covered");
+      }
     }
+    view.element.style.setProperty("--base-border-color", "rgb(81, 92, 83)");
+    for (const edge of edges)
+      assert.equal(getComputedStyle(edge).backgroundColor, "rgb(81, 92, 83)");
   });
 
   describe("status bar", () => {
@@ -869,7 +896,12 @@ describe("image-editor", () => {
     beforeEach(async () => {
       item = await lumine.workspace.open(samplePath);
       view = item.view;
-      await pollUntil(() => view.loaded);
+      // Loading an image and publishing its folder order are independent.
+      // Exercise the guard once the user can actually step to the next file.
+      await conditionPromise(
+        () => view.loaded && view.canNavigateImage("nextImage"),
+        "image and folder order ready",
+      );
       // The initial frame is wanted here: modified means there is a state to
       // go back to, which takes two.
       asked = [];
@@ -896,8 +928,8 @@ describe("image-editor", () => {
 
     it("says nothing when there is nothing to lose", async () => {
       const before = view.editor.getPath();
-      await view.nextImage();
-      await pollUntil(() => view.editor.getPath() !== before);
+      assert.equal(await view.nextImage(), true);
+      assert.notEqual(view.editor.getPath(), before);
 
       assert.equal(asked.length, 0);
     });
@@ -923,9 +955,7 @@ describe("image-editor", () => {
       const before = view.editor.getPath();
 
       answer = 2; // Don't Save
-      await view.nextImage();
-      await pollUntil(() => view.editor.getPath() !== before);
-
+      assert.equal(await view.nextImage(), true);
       assert.notEqual(view.editor.getPath(), before);
     });
 

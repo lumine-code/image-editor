@@ -166,6 +166,136 @@ describe("image presentation windows", () => {
     assert.equal(view.transformFrame.pending, false);
   });
 
+  it("keeps the pixel under a moving zoom pivot through reversals and a switch to reduced motion", async (t) => {
+    const view = image.view;
+    const owner = view.window;
+    const motion = mockMotion(t, owner);
+    view.element.style.cssText = "position:absolute;width:700px;height:500px;top:0;left:0";
+    view.disableAutoZoom();
+    view.zoom = 1;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    const container = view.refs.imageContainer;
+    const rect = container.getBoundingClientRect();
+    assert.ok(rect.width > 400 && rect.height > 200);
+    const ctrlKey = lumine.config.get("image-editor.switchZoomAndNavigation");
+    const frames = [];
+    let time = 100;
+    t.mock.method(owner.performance, "now", () => time);
+    t.mock.method(owner, "requestAnimationFrame", (fn) => frames.push(fn));
+    t.mock.method(owner, "cancelAnimationFrame", () => {});
+    function advance(ms) {
+      assert.equal(frames.length, 1);
+      time += ms;
+      frames.shift()(time);
+    }
+    function pulse(clientX, clientY, deltaY) {
+      const x = clientX - rect.left,
+        y = clientY - rect.top;
+      const shown = view.renderedTransform;
+      const u = (x - shown.translateX) / shown.zoom;
+      const v = (y - shown.translateY) / shown.zoom;
+      const event = new owner.WheelEvent("wheel", {
+        ctrlKey,
+        clientX,
+        clientY,
+        deltaY,
+        bubbles: true,
+        cancelable: true,
+      });
+      container.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true);
+      return () => {
+        const m = new owner.DOMMatrix(view.refs.image.style.transform);
+        assert.ok(Math.abs(m.e + u * m.a - x) < 0.01, "horizontal pivot moved");
+        assert.ok(Math.abs(m.f + v * m.d - y) < 0.01, "vertical pivot moved");
+      };
+    }
+    const first = pulse(110, 120, -100);
+    advance(18);
+    first();
+    assert.ok(view.renderedTransform.zoom > 1 && view.renderedTransform.zoom < 1.2);
+    const second = pulse(390, 175, -100);
+    assert.ok(Math.abs(view.zoom - 1.44) < 1e-12);
+    advance(20);
+    second();
+    const back = pulse(160, 150, 100);
+    advance(12);
+    back();
+    motion.matches = true;
+    advance(8);
+    back();
+    assert.equal(frames.length, 0);
+    assert.equal(view.renderedTransform.zoom, view.zoom);
+    const small = pulse(110, 130, 0.25);
+    advance(16);
+    small();
+    assert.ok(view.zoom < 1.2 && view.zoom > 1.199);
+    assert.equal(frames.length, 0);
+  });
+
+  it("changes the pivot at the zoom cap without moving the original deadline", (t) => {
+    const view = image.view;
+    mockMotion(t, window);
+    view.element.style.cssText = "position:absolute;width:700px;height:500px";
+    view.disableAutoZoom();
+    view.zoom = 90;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    const frames = [];
+    let time = 10;
+    t.mock.method(window.performance, "now", () => time);
+    t.mock.method(window, "requestAnimationFrame", (fn) => frames.push(fn));
+    t.mock.method(window, "cancelAnimationFrame", () => {});
+    const { left, top } = view.refs.imageContainer.getBoundingClientRect();
+    const zoom = (x) =>
+      view.zoomToMousePosition(
+        view.zoom * 1.2,
+        { clientX: left + x, clientY: top + 100 },
+        { smooth: true },
+      );
+    zoom(100);
+    const end = view.transformMotion.endTime;
+    time += 12;
+    frames.shift()(time);
+    const shown = view.renderedTransform;
+    const u = (400 - shown.translateX) / shown.zoom;
+    zoom(400);
+    frames.shift()(end);
+    assert.equal(view.renderedTransform.zoom, 100);
+    assert.ok(Math.abs(view.renderedTransform.translateX + u * 100 - 400) < 1e-8);
+    assert.equal(view.transformFrame.pending, false);
+    zoom(200);
+    assert.equal(frames.length, 0);
+  });
+
+  it("anchors a center command on the current interpolation after a mouse zoom", (t) => {
+    const view = image.view;
+    mockMotion(t, window);
+    view.element.style.cssText = "position:absolute;width:700px;height:500px";
+    view.disableAutoZoom();
+    view.zoom = 1;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    const frames = [];
+    let time = 10;
+    t.mock.method(window.performance, "now", () => time);
+    t.mock.method(window, "requestAnimationFrame", (fn) => frames.push(fn));
+    t.mock.method(window, "cancelAnimationFrame", () => {});
+    view.zoomToMousePosition(2, { clientX: 80, clientY: 100 }, { smooth: true });
+    time += 16;
+    frames.shift()(time);
+    const shown = view.renderedTransform;
+    const cx = view.refs.imageContainer.offsetWidth / 2,
+      cy = view.refs.imageContainer.offsetHeight / 2;
+    const u = (cx - shown.translateX) / shown.zoom,
+      v = (cy - shown.translateY) / shown.zoom;
+    view.zoomToCenterPoint(3, { smooth: true });
+    frames.shift()(time + 150);
+    assert.ok(Math.abs(view.translateX + u * view.zoom - cx) < 1e-8);
+    assert.ok(Math.abs(view.translateY + v * view.zoom - cy) < 1e-8);
+  });
+
   it("fits resized image bounds before paint, without waiting for another animation frame", async () => {
     lumine.config.set("image-editor.autoZoomLimit", false);
     const view = image.view;
