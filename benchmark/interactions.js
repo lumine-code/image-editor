@@ -259,9 +259,14 @@ async function install(home, expected) {
       modifiers: lumine.config.get("image-editor.switchZoomAndNavigation") ? 2 : 0,
     };
   }
-  async function filters() {
+  async function filters(partial) {
     const results = [];
-    await view.selectAll();
+    if (partial) {
+      view.selectionStartImg = { x: 8, y: 8 };
+      view.selectionEndImg = { x: 1032, y: 1032 };
+      view.setSelectionVisibility(true);
+      view.updateSelectionBox();
+    } else await view.selectAll();
     const pixel = document.createElement("canvas");
     pixel.width = pixel.height = 1;
     const ctx = pixel.getContext("2d", { willReadFrequently: true });
@@ -291,11 +296,21 @@ async function install(home, expected) {
       // The pixel immediately left of a yellow square changes during sharpening.
       ctx.drawImage(view.refs.image, 11, 12, 1, 1, 0, 0, 1, 1);
       check(ctx.getImageData(0, 0, 1, 1).data.join() === expectedPixel, "Incorrect filter pixels");
+      if (partial) {
+        ctx.drawImage(view.refs.image, 7, 12, 1, 1, 0, 0, 1, 1);
+        check(ctx.getImageData(0, 0, 1, 1).data.join() === "18,52,86,255", "Outside selection");
+      }
       results.push({ name, syncMs, displayMs, ...sample });
     }
     const t = now();
     await Promise.all(view.historyManager.history.map((e) => e.ready));
-    return { op: "filters", results, historyTailMs: round(now() - t) };
+    const historyTailMs = round(now() - t);
+    const history = view.historyManager.history.map(({ blob }) => ({
+      bytes: blob.size,
+      type: blob.type,
+      shared: blob === item.document.pixelBlob,
+    }));
+    return { op: "filters", partial, results, historyTailMs, history };
   }
   window.imageBench = {
     open,
@@ -337,6 +352,7 @@ async function main() {
       port: { type: "string" },
       package: { type: "string" },
       filters: { type: "boolean" },
+      partial: { type: "boolean" },
       open: { type: "boolean" },
       source: { type: "string" },
       "deep-zoom": { type: "boolean" },
@@ -346,6 +362,7 @@ async function main() {
     },
   });
   const port = Number(values.port);
+  if (values.partial && !values.filters) throw new Error("--partial requires --filters");
   if (values.source != null && !["file", "data"].includes(values.source))
     throw new Error("Use --source file or --source data");
   if (values["deep-zoom"] && (values.open || values.filters))
@@ -394,7 +411,9 @@ async function main() {
       const source = values.source ?? "data";
       await call("open", width, source);
       if (values.filters) {
-        console.log(JSON.stringify({ width, source, ...(await call("filters")) }));
+        console.log(
+          JSON.stringify({ width, source, ...(await call("filters", !!values.partial)) }),
+        );
         continue;
       }
       for (const op of ["zoom", "pan"]) {

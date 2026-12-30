@@ -32,6 +32,7 @@ Wait for the driven process to exit before removing its scratch profile. Unlink 
 - Replace `--check` with `--open` to measure the first display of a PNG from disk and from a data URL. Add `--8k` for 8K only. The benchmark prepares the image and releases the fixture canvas before timing each open. It creates a temporary file in the isolated profile and removes it after the file watcher closes.
 - Use `--source file` or `--source data` to select one source for opening, gestures or filters. For a cold comparison, run `--open --8k --source file` and `--open --8k --source data` in separate fresh windows. The default opening pass tries the file first. Gestures and filters default to data URLs.
 - Replace `--check` with `--filters` to apply two inversions, saturation and sharpening to a fully selected 4K image. The pass verifies the displayed sample after each edit. Add `--8k` for an 8K-only run. One uncompressed 8K surface occupies about 127 MiB.
+- Use `--filters --partial --8k --source file` to repeat the sequence on a 1024 × 1024 rectangle inside an 8K file. The benchmark checks a pixel inside and another just outside the selection after each edit.
 - `--package <checkout>` verifies a different linked checkout when comparing revisions. The profile must already link to it. Restart the driven window for each revision.
 
 ## Reading the results
@@ -42,4 +43,4 @@ The first JSON line identifies the renderer, appearance, viewport, idle cadence 
 
 For opening, `readyMs` measures the first observation of a ready editor with a complete image. `paintMs` uses Chromium's Element Timing entry for the image. Both start at the open request. The frame sample spans opening and the next 20 animation callbacks after readiness. `tail` isolates those last 20 intervals. A change to readiness can move a pause outside this interval. Compare the full sample and `paintMs` as well. Keep cold launches separate from subsequent opens.
 
-For filters, `syncMs` measures the initial call and `displayMs` includes the displayed image's decode. `historyTailMs` measures the additional wait for pending undo encodes after the sequence. Timing values have no pass threshold.
+For filters, `syncMs` measures the initial call and `displayMs` includes the displayed image's decode. `historyTailMs` measures the additional wait for pending undo encodes after the sequence. Each `history` entry reports its encoded size and format. The `shared` flag identifies the same Blob used for the current display. Count it only once when adding up storage. Timing values have no pass threshold.
