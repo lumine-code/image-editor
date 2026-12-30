@@ -28,6 +28,7 @@ Wait for the driven process to exit before removing its scratch profile. Unlink 
 - The default pass uses Chrome DevTools Protocol mouse input over synthetic 3840 × 2160 and 7680 × 4320 images. It sends 24 wheel pulses with a moving pivot, reversing direction every four pulses. The right-button drag starts with a two-pixel move and ends at a new position on release.
 - `--check` fails if the pivot or final drag displacement differs by more than 0.05 CSS pixels, or an input never reaches an updated transform. Omit it to collect a baseline on a revision with known drift.
 - Add `--layout` for a separate diagnostic pass with Chromium layout and style counters.
+- Replace `--check` with `--open` to measure the first display of a PNG from disk and from a data URL. Add `--8k` for 8K only. The benchmark prepares the image and releases the fixture canvas before timing each open. It creates a temporary file in the isolated profile and removes it after the file watcher closes.
 - Replace `--check` with `--filters` to apply two inversions, saturation and sharpening to a fully selected 4K image. The pass verifies the displayed sample after each edit. Add `--8k` for an 8K-only run. One uncompressed 8K surface occupies about 127 MiB.
 - `--package <checkout>` verifies a different linked checkout when comparing revisions. The profile must already link to it. Restart the driven window for each revision.
 
@@ -36,5 +37,7 @@ Wait for the driven process to exit before removing its scratch profile. Unlink 
 The first JSON line identifies the renderer, appearance, viewport, idle cadence and a digest of the package's code and styles. Keep the same Core revision and dependencies throughout a comparison. Alternate the two package revisions. Record competing processes and compare the reported system CPU usage. Repeat busy trials on a quieter system.
 
 `inputToTransformMs` runs from the timestamp of a trusted event to the next published CSS transform. Inputs coalesced in a frame share that endpoint. `lastInputToRestMs` includes the final easing. `errorPx` measures the worst pivot drift during zoom or the final displacement error after a drag. `frameMs` and `missed` describe animation callbacks relative to the measured cadence. Physical display presentation can follow later.
+
+For opening, `readyMs` measures the first observation of a ready editor with a complete image. `paintMs` uses Chromium's Element Timing entry for the image. Both start at the open request. The frame sample spans opening and the next 20 animation callbacks after readiness. `tail` isolates those last 20 intervals so a pause after decoding stays visible. Compare cold launches separately from subsequent opens.
 
 For filters, `syncMs` measures the initial call and `displayMs` includes the displayed image's decode. `historyTailMs` measures the additional wait for pending undo encodes after the sequence. Timing values have no pass threshold.

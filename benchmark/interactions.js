@@ -54,8 +54,7 @@ async function install(home, expected) {
     item?.destroy();
     item = view = stop = null;
   };
-  async function open(width) {
-    close();
+  function fixture(width) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = (width * 9) / 16;
@@ -65,12 +64,62 @@ async function install(home, expected) {
     ctx.fillStyle = "#fcda71";
     for (let y = 0; y < canvas.height; y += 120)
       for (let x = 0; x < width; x += 120) ctx.fillRect(x + 12, y + 12, 88, 68);
-    item = await pack.mainModule.openFromDataUrl(canvas.toDataURL(), "Gesture benchmark");
+    const url = canvas.toDataURL();
     canvas.width = 0;
+    return url;
+  }
+  async function open(width) {
+    close();
+    item = await pack.mainModule.openFromDataUrl(fixture(width), "Gesture benchmark");
     view = item.view;
     await until(() => view.loaded && view.refs.image.complete, "image load");
     await frame();
     check(view.refs.image.naturalWidth === width, "wrong fixture size");
+  }
+  async function opening(width, source) {
+    close();
+    const url = fixture(width);
+    const fs = require("node:fs").promises;
+    const id = crypto.randomUUID();
+    const file = require("node:path").join(home, `open-${id}.png`);
+    const disk = source === "file";
+    let paint;
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.identifier === id && entry.renderTime) paint ??= entry.renderTime;
+      }
+    });
+    if (disk) await fs.writeFile(file, Buffer.from(url.split(",")[1], "base64"), { flag: "wx" });
+    try {
+      // Keep encoding and the fixture canvas's GPU resource release outside the sample.
+      for (let i = 0; i < 20; i++) await frame();
+      observer.observe({ type: "element" });
+      const timing = frames(await frame());
+      stop = timing.cancel;
+      const start = now();
+      item = disk
+        ? await lumine.workspace.open(file)
+        : await pack.mainModule.openFromDataUrl(url, "Opening benchmark");
+      view = item.view;
+      view.refs.image.setAttribute("elementtiming", id);
+      await until(() => view.loaded && view.refs.image.complete, "image load");
+      const readyMs = round(now() - start);
+      // The first composite can stall animation callbacks after the image is ready.
+      const readyFrame = timing.count();
+      for (let i = 0; i < 20; i++) await frame();
+      const result = timing.result();
+      const tail = timing.result(readyFrame);
+      await until(() => paint, "image presentation");
+      check(focused() && lumine.workspace.getActivePaneItem() === item, "Lost focus or item");
+      check(view.refs.image.naturalWidth === width, "wrong fixture size");
+      return { op: "open", source, readyMs, paintMs: round(paint - start), ...result, tail };
+    } finally {
+      observer.disconnect();
+      const watched = item?.file;
+      close();
+      await watched?.closed;
+      if (disk) await fs.unlink(file);
+    }
   }
   function frames(first) {
     const gaps = [];
@@ -84,11 +133,13 @@ async function install(home, expected) {
     const cancel = () => cancelAnimationFrame(id);
     return {
       cancel,
-      result() {
+      count: () => gaps.length,
+      result(from = 0) {
         cancel();
+        const samples = gaps.slice(from);
         return {
-          frameMs: stats(gaps),
-          missed: gaps.reduce((sum, n) => sum + Math.max(0, Math.round(n / cadence) - 1), 0),
+          frameMs: stats(samples),
+          missed: samples.reduce((sum, n) => sum + Math.max(0, Math.round(n / cadence) - 1), 0),
         };
       },
     };
@@ -245,6 +296,7 @@ async function install(home, expected) {
   }
   window.imageBench = {
     open,
+    opening,
     begin,
     finish: () => finish(),
     filters,
@@ -283,12 +335,15 @@ async function main() {
       port: { type: "string" },
       package: { type: "string" },
       filters: { type: "boolean" },
+      open: { type: "boolean" },
       "8k": { type: "boolean" },
       layout: { type: "boolean" },
       check: { type: "boolean" },
     },
   });
   const port = Number(values.port);
+  if (values.open && (values.filters || values.check || values.layout))
+    throw new Error("Run --open separately from gestures and filters");
   if (!values.home || !Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("Specify --home and --port for an isolated drive.js window");
   const home = path.resolve(values.home);
@@ -320,6 +375,11 @@ async function main() {
     };
     const widths = values["8k"] ? [7680] : values.filters ? [3840] : [3840, 7680];
     for (const width of widths) {
+      if (values.open) {
+        for (const source of ["file", "data"])
+          console.log(JSON.stringify({ width, ...(await call("opening", width, source)) }));
+        continue;
+      }
       await call("open", width);
       if (values.filters) {
         console.log(JSON.stringify({ width, ...(await call("filters")) }));
