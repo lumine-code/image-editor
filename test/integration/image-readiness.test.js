@@ -187,6 +187,32 @@ describe("displayed image readiness", () => {
     assert.deepEqual(view.selectionEndImg, { x: 2000, y: 2000 });
   });
 
+  it("waits for the first paint before accepting commands and still predecodes replacements", async () => {
+    const firstPaint = require("../../lib/first-paint");
+    // Exercise the initial path without allocating an 8K canvas in CI.
+    mocks.method(firstPaint, "canWaitForPaint", () => true);
+    const release = Promise.withResolvers();
+    releaseDecode = release.resolve;
+    const wait = mocks.method(firstPaint, "waitForPaint", () => release.promise);
+    item = await lumine.workspace.open(path.join(pack.path, "spec/fixtures/sample.png"));
+    const view = item.view;
+    const didLoad = observeLoad(view);
+    await conditionPromise(() => wait.mock.callCount() === 1, "waiting for first paint");
+    assert.ok(wait.mock.calls[0].arguments[0] === view.refs.image, "waited for visible image");
+    const selecting = view.selectAll();
+    await flushMicrotasks();
+    assert.equal(view.loaded, false);
+    assert.equal(view.selectionVisible, false);
+    releaseDecode();
+    await selecting;
+    assert.equal(view.loaded, true);
+    assert.equal(view.selectionVisible, true);
+    assert.equal(didLoad.mock.callCount(), 1);
+    await view.updateImageURI({ force: true });
+    assert.equal(wait.mock.callCount(), 1);
+    assert.equal(didLoad.mock.callCount(), 2);
+  });
+
   it("discards a late first decode of a highly compressed file after navigation", async () => {
     const view = await openLargeFile();
     const didLoad = observeLoad(view);
