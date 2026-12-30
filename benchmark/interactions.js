@@ -48,12 +48,19 @@ async function install(home, expected) {
   const cadence = stats(stamps.slice(1).map((t, i) => t - stamps[i])).median;
   const focused = () => document.hasFocus() && document.visibilityState === "visible";
   check(focused(), "Keep the benchmark window visible and focused");
-  let item, view, stop;
-  const close = () => {
+  const files = require("node:fs").promises;
+  let item, view, stop, fixturePath;
+  async function close() {
     stop?.();
+    const watched = item?.file;
     item?.destroy();
     item = view = stop = null;
-  };
+    if (fixturePath) {
+      await watched?.closed;
+      await files.unlink(fixturePath);
+      fixturePath = null;
+    }
+  }
   function fixture(width) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -68,41 +75,41 @@ async function install(home, expected) {
     canvas.width = 0;
     return url;
   }
-  async function open(width) {
-    close();
-    item = await pack.mainModule.openFromDataUrl(fixture(width), "Gesture benchmark");
-    view = item.view;
-    await until(() => view.loaded && view.refs.image.complete, "image load");
-    await frame();
-    check(view.refs.image.naturalWidth === width, "wrong fixture size");
-  }
-  async function opening(width, source) {
-    close();
+  async function open(width, source, measure = false) {
+    await close();
     const url = fixture(width);
-    const fs = require("node:fs").promises;
     const id = crypto.randomUUID();
-    const file = require("node:path").join(home, `open-${id}.png`);
-    const disk = source === "file";
-    let paint;
-    const observer = new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        if (entry.identifier === id && entry.renderTime) paint ??= entry.renderTime;
-      }
-    });
-    if (disk) await fs.writeFile(file, Buffer.from(url.split(",")[1], "base64"), { flag: "wx" });
+    if (source === "file") {
+      const file = require("node:path").join(home, `open-${id}.png`);
+      await files.writeFile(file, Buffer.from(url.split(",")[1], "base64"), { flag: "wx" });
+      fixturePath = file;
+    }
+    let paint, observer, timing, start;
     try {
-      // Keep encoding and the fixture canvas's GPU resource release outside the sample.
-      for (let i = 0; i < 20; i++) await frame();
-      observer.observe({ type: "element" });
-      const timing = frames(await frame());
-      stop = timing.cancel;
-      const start = now();
-      item = disk
-        ? await lumine.workspace.open(file)
-        : await pack.mainModule.openFromDataUrl(url, "Opening benchmark");
+      if (measure) {
+        // Keep encoding and the fixture canvas's GPU resource release outside the sample.
+        for (let i = 0; i < 20; i++) await frame();
+        observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.identifier === id && entry.renderTime) paint ??= entry.renderTime;
+          }
+        });
+        observer.observe({ type: "element" });
+        timing = frames(await frame());
+        stop = timing.cancel;
+        start = now();
+      }
+      item = fixturePath
+        ? await lumine.workspace.open(fixturePath)
+        : await pack.mainModule.openFromDataUrl(url, "Image benchmark");
       view = item.view;
-      view.refs.image.setAttribute("elementtiming", id);
+      if (measure) view.refs.image.setAttribute("elementtiming", id);
       await until(() => view.loaded && view.refs.image.complete, "image load");
+      check(view.refs.image.naturalWidth === width, "wrong fixture size");
+      if (!measure) {
+        await frame();
+        return;
+      }
       const readyMs = round(now() - start);
       // The first composite can stall animation callbacks after the image is ready.
       const readyFrame = timing.count();
@@ -111,14 +118,10 @@ async function install(home, expected) {
       const tail = timing.result(readyFrame);
       await until(() => paint, "image presentation");
       check(focused() && lumine.workspace.getActivePaneItem() === item, "Lost focus or item");
-      check(view.refs.image.naturalWidth === width, "wrong fixture size");
       return { op: "open", source, readyMs, paintMs: round(paint - start), ...result, tail };
     } finally {
-      observer.disconnect();
-      const watched = item?.file;
-      close();
-      await watched?.closed;
-      if (disk) await fs.unlink(file);
+      observer?.disconnect();
+      if (measure) await close();
     }
   }
   function frames(first) {
@@ -296,13 +299,12 @@ async function install(home, expected) {
   }
   window.imageBench = {
     open,
-    opening,
     begin,
     finish: () => finish(),
     filters,
-    dispose() {
-      close();
+    async dispose() {
       delete window.imageBench;
+      await close();
     },
   };
   return {
@@ -336,12 +338,18 @@ async function main() {
       package: { type: "string" },
       filters: { type: "boolean" },
       open: { type: "boolean" },
+      source: { type: "string" },
+      "deep-zoom": { type: "boolean" },
       "8k": { type: "boolean" },
       layout: { type: "boolean" },
       check: { type: "boolean" },
     },
   });
   const port = Number(values.port);
+  if (values.source != null && !["file", "data"].includes(values.source))
+    throw new Error("Use --source file or --source data");
+  if (values["deep-zoom"] && (values.open || values.filters))
+    throw new Error("--deep-zoom requires the gesture pass");
   if (values.open && (values.filters || values.check || values.layout))
     throw new Error("Run --open separately from gestures and filters");
   if (!values.home || !Number.isInteger(port) || port < 1 || port > 65535)
@@ -366,7 +374,10 @@ async function main() {
   try {
     const metadata = await client.evaluate(`(${install})(...${JSON.stringify([home, root])})`);
     installed = true;
-    console.log(JSON.stringify({ ...metadata, source: hash.digest("hex").slice(0, 16) }));
+    const reverseEvery = values["deep-zoom"] ? 12 : 4;
+    console.log(
+      JSON.stringify({ ...metadata, reverseEvery, source: hash.digest("hex").slice(0, 16) }),
+    );
     const before = cpuSample();
     if (values.layout) await client.send("Performance.enable");
     const metrics = async () => {
@@ -376,13 +387,14 @@ async function main() {
     const widths = values["8k"] ? [7680] : values.filters ? [3840] : [3840, 7680];
     for (const width of widths) {
       if (values.open) {
-        for (const source of ["file", "data"])
-          console.log(JSON.stringify({ width, ...(await call("opening", width, source)) }));
+        for (const source of values.source ? [values.source] : ["file", "data"])
+          console.log(JSON.stringify({ width, ...(await call("open", width, source, true)) }));
         continue;
       }
-      await call("open", width);
+      const source = values.source ?? "data";
+      await call("open", width, source);
       if (values.filters) {
-        console.log(JSON.stringify({ width, ...(await call("filters")) }));
+        console.log(JSON.stringify({ width, source, ...(await call("filters")) }));
         continue;
       }
       for (const op of ["zoom", "pan"]) {
@@ -393,8 +405,7 @@ async function main() {
         await mouse("mouseMoved");
         if (op === "zoom") {
           for (let i = 0; i < 24; i++) {
-            const offset = i % 8;
-            const sign = offset < 4 ? -1 : 1;
+            const sign = Math.floor(i / reverseEvery) % 2 === 0 ? -1 : 1;
             await mouse("mouseWheel", {
               x: x + Math.round(dx * Math.sin(i / 3)),
               y: y + Math.round(dy * Math.cos(i / 3)),
@@ -436,7 +447,7 @@ async function main() {
             ((end.RecalcStyleDuration - start.RecalcStyleDuration) * 1000).toFixed(2),
           );
         }
-        console.log(JSON.stringify({ width, ...result }));
+        console.log(JSON.stringify({ width, source, ...result }));
         if (values.check && (result.errorPx > 0.05 || result.unanswered))
           throw new Error(
             `${op} drift ${result.errorPx}px, ${result.unanswered} unanswered events`,
