@@ -33,7 +33,9 @@ Use Open… in the tree view to choose Image Editor for an SVG file; SVG files o
 
 On images of at least four megapixels, color filters and sharpening run on the document's worker, including when you select a small rectangle. The worker keeps the unchanged pixels between edits. Undo and redo retain the viewport and selection commands stay in order with edits.
 
-For static PNGs of at least 16 megapixels and JPEGs of at least 512 KiB, the editor can share the original encoded bytes with the worker. This path accepts files up to 16 MiB and skips PNGs smaller than 16 KiB. Other images use the displayed bitmap. After a successful navigation step, the active view can read one neighboring file in the same direction. It checks the file revision again before use.
+For static PNGs of at least 16 megapixels and JPEGs of at least 512 KiB, the editor can share the original encoded bytes with the worker. This path accepts files up to 16 MiB and skips PNGs smaller than 16 KiB. Other files use the displayed bitmap.
+
+After a successful navigation step, the active view can read one neighboring file in the same direction. For quick reversals the editor also keeps the previous file's URL for up to three seconds. Both paths check the file revision again before use.
 
 Large images normally use compressed WebP history. For images of at least 16 megapixels, a lossless PNG up to 1 MiB can be shared with history when it comes from the editor's canvas or a simple static PNG without extra metadata. The compact history depth still applies.
 

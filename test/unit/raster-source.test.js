@@ -73,6 +73,24 @@ test("a replacement with the same size and timestamp invalidates read-ahead", as
   assert.equal(opened.mock.callCount(), 2);
 });
 
+test("reuses just the previous URL on reversal and retires it on invalidation or replacement", async (t) => {
+  const { source, stats, open, opened } = fixture(t, png());
+  const first = await open();
+  const second = await source.open("next.png", stats, new AbortController().signal, "media");
+  assert.ok(source.remember(first, second));
+  assert.equal(await open(), first);
+  assert.equal(opened.mock.callCount(), 2);
+
+  assert.ok(source.remember(first, second));
+  source.invalidate();
+  const fresh = await open();
+  assert.notEqual(fresh, first);
+  assert.ok(source.remember(fresh, second));
+  stats.ctimeMs++;
+  assert.notEqual(await open(), fresh);
+  assert.equal(opened.mock.callCount(), 4);
+});
+
 test("a new direction and an aborted request cannot publish an old URL", async (t) => {
   const { source, open, opened } = fixture(t, png());
   source.prefetch("plot.png");
