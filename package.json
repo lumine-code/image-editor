@@ -128,7 +128,7 @@
     },
     "largeImageThreshold": {
       "title": "Async Decode Threshold",
-      "description": "Wait for decoding before opening or reloading files larger than this size in MB. Folder navigation always waits for decoding.",
+      "description": "Decode files larger than this size in MB before showing them. Images of at least 4 megapixels, reloads and folder navigation always wait for decoding.",
       "type": "number",
       "minimum": 0.5,
       "maximum": 50,
