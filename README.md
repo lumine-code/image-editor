@@ -117,6 +117,8 @@ Commands available in `.image-editor-list`:
 - **Mouse wheel**: navigate to previous/next image (or zoom if `switchZoomAndNavigation` is disabled).
 - **Ctrl + Mouse wheel**: zoom in/out at cursor position (or navigate if `switchZoomAndNavigation` is disabled).
 
+Small touchpad movements change the zoom proportionally. A full wheel step changes it by a factor of 1.2. Moving the pointer during a zoom keeps the pixel under its new position fixed.
+
 ## Image editor API
 
 The `image-editor` service allows other packages to open images directly from data URLs without saving to disk. Used by [jupyter-repl](https://github.com/lumine-code/jupyter-repl) to display plot outputs.
@@ -171,5 +173,7 @@ With Metadata available, left-click the image status tile to inspect its file an
 - `tree-view.directory`: consumed to browse images in the tree's order and respect its file visibility settings without opening the tree.
 
 ## Contributing
+
+Use the [image interaction benchmark](benchmark/README.md) to check cursor drift, pan distance, frame intervals and full-image filter latency on 4K and 8K fixtures.
 
 Got ideas to make this package better, found a bug, or want to help add new features? Just drop your thoughts on GitHub. Any feedback is welcome!
