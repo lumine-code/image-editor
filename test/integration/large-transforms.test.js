@@ -69,6 +69,81 @@ describe("large image edits", () => {
     return hash;
   }
 
+  it("filters a clipped full selection on one worker and reuses the displayed translucent pixels", async (t) => {
+    const item = await open(true);
+    const view = item.view;
+    const doc = item.document;
+    doc.historyManager.largeImagePixels = 8e6;
+    const filters = require("../../lib/filters");
+    const fallback = t.mock.method(require("../../lib/transforms"), "imageToCanvas");
+    const run = t.mock.method(require("../../lib/transform-worker").prototype, "run");
+    const start = { x: -5, y: -7 };
+    const end = { x: width + 3, y: height + 4 };
+    view.selectionStartImg = { ...start };
+    view.selectionEndImg = { ...end };
+    view.setSelectionVisibility(true);
+    view.updateSelectionBox();
+
+    // Read the reference pixels back between filters, just like reopening a
+    // PNG. Passing unrounded RGB through both filters gives a different image.
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(view.refs.image, 0, 0);
+    const reference = (filter, ...args) => {
+      const pixels = ctx.getImageData(0, 0, width, height);
+      filter(pixels, ...args);
+      ctx.putImageData(pixels, 0, 0);
+      return createHash("sha256")
+        .update(ctx.getImageData(0, 0, width, height).data)
+        .digest("hex");
+    };
+    const first = reference(filters.applyBrightnessContrast, 12, -18);
+    const second = reference(filters.applySaturation, 31);
+    canvas.width = 0;
+
+    const adjusting = view.applyBrightnessContrast(12, -18);
+    const saturating = view.applySaturation(31);
+    await Promise.all([adjusting, saturating]);
+    assert.equal(run.mock.callCount(), 2);
+    assert.equal(run.mock.calls[0].arguments[0].initial, true);
+    assert.equal(run.mock.calls[1].arguments[0].reuse, true);
+    assert.equal(fallback.mock.callCount(), 0);
+    assert.equal(digest(view.refs.image), second);
+    assert.equal(view.selectionVisible, true);
+    assert.deepEqual(view.selectionStartImg, start);
+    assert.deepEqual(view.selectionEndImg, end);
+    assert.equal(doc.historyManager.length, 3);
+    await view.undo();
+    assert.equal(digest(view.refs.image), first);
+    await view.redo();
+    assert.equal(digest(view.refs.image), second);
+  });
+
+  it("keeps a partial filter local and invalidates warm pixels for the next full filter", async (t) => {
+    const item = await open();
+    const view = item.view;
+    item.document.historyManager.largeImagePixels = 8e6;
+    const run = t.mock.method(require("../../lib/transform-worker").prototype, "run");
+    await view.invertColors();
+    view.selectionStartImg = { x: 300, y: 300 };
+    view.selectionEndImg = { x: 301, y: 301 };
+    view.setSelectionVisibility(true);
+    await view.invertColors();
+    assert.equal(run.mock.callCount(), 1);
+    await view.selectAll();
+    await view.invertColors();
+    assert.equal(run.mock.callCount(), 2);
+    assert.equal(run.mock.calls[1].arguments[0].reuse, false);
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(view.refs.image, 300, 300, 2, 1, 0, 0, 2, 1);
+    assert.deepEqual(
+      [...ctx.getImageData(0, 0, 2, 1).data],
+      [205, 185, 152, 255, 50, 70, 103, 255],
+    );
+  });
+
   it("preserves decoded pixels, uses warm pixels across turns and records the original for undo", async (t) => {
     const item = await open(true);
     const view = item.view;
@@ -201,6 +276,60 @@ describe("large image edits", () => {
     });
     return { entered: entered.promise, release: gate.resolve };
   }
+
+  it("discards provisional pixels after a cancelled warm filter and preserves the selection", async (t) => {
+    const item = await open();
+    const view = item.view;
+    const original = digest(view.refs.image);
+    await view.flipHorizontal();
+    await view.selectAll();
+    const flipped = digest(view.refs.image);
+    const viewport = view.capturePaneViewState();
+    const gate = gateWorker(t);
+    const editing = view.applySepia();
+    const result = await gate.entered;
+    try {
+      assert.equal(item.document.operationQueue.cancel(), true);
+    } finally {
+      gate.release();
+      await editing;
+    }
+    assert.equal(result.output.width, 0);
+    assert.equal(result.original, undefined);
+    assert.deepEqual(view.capturePaneViewState(), viewport);
+    assert.equal(view.historyManager.length, 2);
+    assert.equal(digest(view.refs.image), flipped);
+    await view.flipHorizontal();
+    assert.equal(digest(view.refs.image), original);
+  });
+
+  it("finishes a deferred full-image filter for a surviving split with compact history", async (t) => {
+    const item = await open();
+    const { item: copy } = await lumine.workspace.copyPaneItem(item, { splitDirection: "right" });
+    items.push(copy);
+    await ready(copy);
+    const doc = item.document;
+    const gate = gateWorker(t);
+    const editing = item.view.applyHueShift(180);
+    await gate.entered;
+    try {
+      item.destroy();
+    } finally {
+      gate.release();
+      await editing;
+    }
+    await ready(copy);
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(copy.view.refs.image, 300, 300, 1, 1, 0, 0, 1, 1);
+    const expected = new Uint8ClampedArray([50, 70, 103, 255]);
+    require("../../lib/filters").applyHueShift({ data: expected }, 180);
+    assert.deepEqual([...ctx.getImageData(0, 0, 1, 1).data], [...expected]);
+    assert.equal(doc.historyManager.length, 2);
+    for (const entry of doc.historyManager.history)
+      assert.equal((await doc.historyManager.blobFor(entry)).type, "image/webp");
+    await copy.view.undo();
+    assert.equal(doc.historyManager.canRedo(), true);
+  });
 
   it("cancels before publication, preserving the old image, selection and viewport", async (t) => {
     const item = await open();

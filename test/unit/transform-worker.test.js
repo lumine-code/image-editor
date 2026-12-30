@@ -2,7 +2,35 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { getEventListeners } = require("node:events");
 const TransformWorker = require("../../lib/transform-worker");
-const { transformPixels } = require("../../lib/transform-worker-entry");
+const { filterPixels, transformPixels } = require("../../lib/transform-worker-entry");
+const filters = require("../../lib/filters");
+
+test("full-frame filters use the same RGBA bytes and parameters as the renderer", () => {
+  const width = 17;
+  const height = 37;
+  for (const [name, ...args] of [
+    ["applySharpenKernel", width, height, 0.7],
+    ["applyGrayscaleAmount", 43],
+    ["invertColors"],
+    ["applySepia"],
+    ["applyBrightnessContrast", 12, -18],
+    ["applySaturation", 31],
+    ["applyHueShift", -75],
+    ["applyPosterize", 6],
+    ["autoAdjustColors"],
+  ]) {
+    const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i * 43) % 219);
+    const pixels = new Uint32Array(data.slice().buffer);
+    filters[name]({ data, width, height }, ...args);
+    filterPixels({ pixels, width, height }, [name, ...args]);
+    assert.deepEqual(new Uint8ClampedArray(pixels.buffer), data, name);
+  }
+});
+
+test("the image worker rejects unknown filters and internal row helpers", () => {
+  for (const name of ["constructor", "applySharpenKernelRows", "unknown"])
+    assert.throws(() => filterPixels({}, [name]), /Unknown image filter/);
+});
 
 test("moves complete pixels across tile boundaries and partial rows", () => {
   for (const [width, height] of [
@@ -39,8 +67,8 @@ test("moves complete pixels across tile boundaries and partial rows", () => {
   }
 });
 
-function setup(t) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+function setup(t, { timers = true } = {}) {
+  if (timers) t.mock.timers.enable({ apis: ["setTimeout"] });
   const workers = [];
   const bitmap = () => ({ close: t.mock.fn() });
   const client = new TransformWorker({
@@ -61,6 +89,38 @@ function setup(t) {
     client.run({ bitmap: bitmap(), name: "flipHorizontal", args: [] }, signal);
   return { client, workers, bitmap, run, tick: (ms) => t.mock.timers.tick(ms) };
 }
+
+test("bounds idle pixels across documents and never evicts an active request", async (t) => {
+  const first = setup(t);
+  const second = setup(t, { timers: false });
+  const third = setup(t, { timers: false });
+  const cold = async (fixture, bytes) => {
+    const job = fixture.run();
+    const worker = fixture.workers.at(-1);
+    worker.reply("ready");
+    const limit = worker.postMessage.mock.calls[0].arguments[0].cacheLimit;
+    assert.ok(bytes <= limit);
+    worker.reply({ output: fixture.bitmap(), cachedBytes: bytes });
+    await job;
+    return worker;
+  };
+  const small = 3840 * 2160 * 4;
+  const large = 7680 * 4320 * 4;
+  const a = await cold(first, small);
+  const b = await cold(second, small);
+  const active = first.run();
+  const c = await cold(third, large);
+  assert.equal(a.terminate.mock.callCount(), 0);
+  assert.equal(b.terminate.mock.callCount(), 1);
+  a.reply({ output: first.bitmap(), cachedBytes: small });
+  await active;
+  assert.equal(c.terminate.mock.callCount(), 1);
+  const next = await cold(second, large);
+  assert.equal(a.terminate.mock.callCount(), 1);
+  assert.ok(next !== b, "restart the evicted worker");
+  first.tick(50);
+  assert.equal(next.terminate.mock.callCount(), 1);
+});
 
 test("transfers a cold bitmap, reuses the worker and retires it only while idle", async (t) => {
   const { client, workers, bitmap, tick } = setup(t);
