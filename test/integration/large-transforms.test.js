@@ -49,6 +49,93 @@ describe("large image edits", () => {
     return item;
   }
 
+  it("uses the displayed PNG after a disk replacement and shares a small lossless undo frame", async (t) => {
+    const file = path.join(globalThis.createTempDirectory("image-source-"), "plot.png");
+    const source = document.createElement("canvas");
+    source.width = source.height = 4000;
+    const ctx = source.getContext("2d");
+    ctx.fillStyle = "#123456";
+    ctx.fillRect(0, 0, 4000, 4000);
+    const png = Buffer.from(source.toDataURL().split(",")[1], "base64");
+    source.width = 0;
+    fs.writeFileSync(file, png);
+    const item = await lumine.workspace.open(file);
+    items.push(item);
+    await ready(item);
+    const view = item.view;
+    const url = view.refs.image.src;
+    assert.ok(url.startsWith("blob:"), "owned PNG source");
+    assert.equal(view.displayedPng(), null, "never trust file metadata for clipboard output");
+    const copy = await item.copy();
+    items.push(copy);
+    await lumine.workspace.open(copy, { split: "right" });
+    await ready(copy);
+    assert.equal(copy.view.imageSize, png.length);
+    assert.ok(copy.view.displayedBlob() === view.sources.currentFile(), "split shares input bytes");
+    copy.destroy();
+    const capture = t.mock.method(window, "createImageBitmap");
+    const run = t.mock.method(require("../../lib/transform-worker").prototype, "run");
+    const sample = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const pixel = () => {
+      sample.drawImage(view.refs.image, 0, 0, 1, 1, 0, 0, 1, 1);
+      return [...sample.getImageData(0, 0, 1, 1).data];
+    };
+    // Isolate the source race from the independent external-change dialog.
+    t.mock.method(view, "updateImageURI", async () => {});
+    fs.writeFileSync(file, "replacement");
+    await view.invertColors();
+    assert.equal(run.mock.calls[0].arguments[0].blob.size, png.length);
+    assert.equal(run.mock.calls[0].arguments[0].initial, false, "kept the original PNG");
+    assert.equal(capture.mock.callCount(), 0);
+    assert.deepEqual(pixel(), [237, 203, 169, 255]);
+    await conditionPromise(() => !view.sources.fileBlob(url), "released the previous file URL");
+    const entry = view.historyManager.getCurrentState();
+    assert.equal(entry.compact, true);
+    assert.equal(entry.blob.type, "image/png");
+    assert.ok(entry.blob === item.document.pixelBlob, "shared the display encoding");
+    await view.invertColors();
+    assert.deepEqual(pixel(), [18, 52, 86, 255]);
+    await view.undo();
+    assert.deepEqual(pixel(), [237, 203, 169, 255]);
+    await view.undo();
+    assert.deepEqual(pixel(), [18, 52, 86, 255]);
+    assert.equal(view.displayedPng(), null, "undo does not turn a file into a canvas encoding");
+    await view.redo();
+    assert.deepEqual(pixel(), [237, 203, 169, 255]);
+    await view.redo();
+    assert.deepEqual(pixel(), [18, 52, 86, 255]);
+  });
+
+  it("uses the displayed JPEG in the worker and keeps a lossless original for ordinary history", async (t) => {
+    const file = path.join(globalThis.createTempDirectory("image-source-"), "photo.jpg");
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 2000;
+    const ctx = canvas.getContext("2d");
+    const tile = ctx.createImageData(128, 128);
+    for (let i = 0; i < tile.data.length; i += 4) {
+      tile.data.set([i & 255, (i * 13) & 255, (i * 47) & 255, 255], i);
+    }
+    for (let y = 0; y < 2000; y += 128)
+      for (let x = 0; x < 2000; x += 128) ctx.putImageData(tile, x, y);
+    const jpeg = Buffer.from(canvas.toDataURL("image/jpeg", 0.95).split(",")[1], "base64");
+    assert.ok(jpeg.length > 512 * 1024);
+    canvas.width = 0;
+    fs.writeFileSync(file, jpeg);
+    const item = await lumine.workspace.open(file);
+    items.push(item);
+    await ready(item);
+    const view = item.view;
+    const before = digest(view.refs.image);
+    const capture = t.mock.method(window, "createImageBitmap");
+    const run = t.mock.method(require("../../lib/transform-worker").prototype, "run");
+    await view.flipHorizontal();
+    assert.equal(run.mock.calls[0].arguments[0].blob.type, "image/jpeg");
+    assert.equal(capture.mock.callCount(), 0);
+    assert.notEqual(digest(view.refs.image), before);
+    await view.undo();
+    assert.equal(digest(view.refs.image), before);
+  });
+
   function ready(item) {
     return conditionPromise(
       () => item.view.loaded && item.view.refs.image.complete && !item.view.pixelSyncPromise,
@@ -121,7 +208,7 @@ describe("large image edits", () => {
     assert.equal(digest(view.refs.image), second);
   });
 
-  it("keeps a partial filter local and invalidates warm pixels for the next full filter", async (t) => {
+  it("reuses worker pixels before and after a partial filter without changing its neighbors", async (t) => {
     const item = await open();
     const view = item.view;
     item.document.historyManager.largeImagePixels = 8e6;
@@ -131,11 +218,19 @@ describe("large image edits", () => {
     view.selectionEndImg = { x: 301, y: 301 };
     view.setSelectionVisibility(true);
     await view.invertColors();
-    assert.equal(run.mock.callCount(), 1);
+    assert.equal(run.mock.callCount(), 2);
+    assert.equal(run.mock.calls[1].arguments[0].reuse, true);
+    assert.deepEqual(run.mock.calls[1].arguments[0].area, {
+      hasSelection: true,
+      left: 300,
+      top: 300,
+      width: 1,
+      height: 1,
+    });
     await view.selectAll();
     await view.invertColors();
-    assert.equal(run.mock.callCount(), 2);
-    assert.equal(run.mock.calls[1].arguments[0].reuse, false);
+    assert.equal(run.mock.callCount(), 3);
+    assert.equal(run.mock.calls[2].arguments[0].reuse, true);
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     ctx.drawImage(view.refs.image, 300, 300, 2, 1, 0, 0, 2, 1);
     assert.deepEqual(

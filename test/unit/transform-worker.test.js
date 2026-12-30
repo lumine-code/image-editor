@@ -27,6 +27,37 @@ test("full-frame filters use the same RGBA bytes and parameters as the renderer"
   }
 });
 
+test("rectangular filters keep the source stride and isolate kernel and histogram inputs", () => {
+  const width = 17;
+  const height = 11;
+  for (const area of [
+    { left: 3, top: 2, width: 7, height: 6 },
+    { left: 0, top: 3, width, height: 7 },
+    { left: 16, top: 10, width: 1, height: 1 },
+  ]) {
+    for (const [name, ...args] of [
+      ["applySharpenKernel", area.width, area.height, 0.7],
+      ["invertColors"],
+      ["autoAdjustColors"],
+    ]) {
+      const pixels = Uint32Array.from({ length: width * height }, (_, i) => i * 0x1345971);
+      const expected = pixels.slice();
+      const indices = Array.from(
+        { length: area.width * area.height },
+        (_, i) => (area.top + Math.floor(i / area.width)) * width + area.left + (i % area.width),
+      );
+      const region = Uint32Array.from(indices, (i) => pixels[i]);
+      filters[name](
+        { data: new Uint8ClampedArray(region.buffer), width: area.width, height: area.height },
+        ...args,
+      );
+      indices.forEach((offset, i) => (expected[offset] = region[i]));
+      filterPixels({ pixels, width, height }, [name, ...args], area);
+      assert.deepEqual(pixels, expected, name);
+    }
+  }
+});
+
 test("the image worker rejects unknown filters and internal row helpers", () => {
   for (const name of ["constructor", "applySharpenKernelRows", "unknown"])
     assert.throws(() => filterPixels({}, [name]), /Unknown image filter/);

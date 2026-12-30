@@ -545,6 +545,25 @@ describe("image-editor tree directory navigation", () => {
     assert.equal(service.listFiles.mock.callCount(), 2);
   });
 
+  it("reads ahead in the last successful direction and cancels on listing changes", async (t) => {
+    const service = provider([original, copy, last]);
+    provide(service);
+    await view.getFileList();
+    const prefetch = t.mock.method(view.sources, "prefetch");
+    const cancel = t.mock.method(view.sources, "cancelPrefetch");
+    assert.equal(await view.nextImage(), true);
+    assert.equal(image.getPath(), copy);
+    assert.equal(prefetch.mock.callCount(), 1);
+    assert.equal(prefetch.mock.calls[0].arguments[0], last);
+    service.change([last, copy, original]);
+    assert.ok(cancel.mock.callCount() > 0);
+    await view.getFileList();
+    view.lastNavigationTime = 0;
+    assert.equal(await view.previousImage(), true);
+    assert.equal(image.getPath(), last);
+    assert.equal(prefetch.mock.callCount(), 1, "no speculative wrap at the boundary");
+  });
+
   it("keeps the toolbar counter in sync with the shared ordered listing and disables unavailable positions", async () => {
     const service = provider([last, text, original, copy]);
     const edge = provide(service);
