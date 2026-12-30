@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { getEventListeners } = require("node:events");
 const TransformWorker = require("../../lib/transform-worker");
-const { filterPixels, transformPixels } = require("../../lib/transform-worker-entry");
+const { filterPixels, filterRegion, transformPixels } = require("../../lib/transform-worker-entry");
 const filters = require("../../lib/filters");
 
 test("full-frame filters use the same RGBA bytes and parameters as the renderer", () => {
@@ -52,7 +52,20 @@ test("rectangular filters keep the source stride and isolate kernel and histogra
         ...args,
       );
       indices.forEach((offset, i) => (expected[offset] = region[i]));
-      filterPixels({ pixels, width, height }, [name, ...args], area);
+      const ctx = {
+        getImageData(left, top, w, h) {
+          assert.deepEqual({ left, top, width: w, height: h }, area);
+          const input = Uint32Array.from(indices, (i) => pixels[i]);
+          return { data: new Uint8ClampedArray(input.buffer) };
+        },
+        putImageData(image, left, top) {
+          assert.equal(left, area.left);
+          assert.equal(top, area.top);
+          const output = new Uint32Array(image.data.buffer);
+          indices.forEach((offset, i) => (pixels[offset] = output[i]));
+        },
+      };
+      filterRegion(ctx, area, [name, ...args]);
       assert.deepEqual(pixels, expected, name);
     }
   }

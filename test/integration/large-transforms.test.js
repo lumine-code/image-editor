@@ -208,6 +208,47 @@ describe("large image edits", () => {
     assert.equal(digest(view.refs.image), second);
   });
 
+  it("keeps the original and the translucent edges of successive partial edits", async (t) => {
+    const item = await open();
+    const view = item.view;
+    item.document.historyManager.largeImagePixels = 8e6;
+    const run = t.mock.method(require("../../lib/transform-worker").prototype, "run");
+    const filters = require("../../lib/filters");
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(view.refs.image, 0, 0);
+    const original = digest(view.refs.image);
+    const results = [];
+    for (const [command, filter, args, extra] of [
+      ["invertColors", "invertColors", [], []],
+      ["sharpenImage", "applySharpenKernel", [0.7], [113, 127]],
+    ]) {
+      view.selectionStartImg = { x: 158, y: 170 };
+      view.selectionEndImg = { x: 45, y: 43 };
+      view.setSelectionVisibility(true);
+      const region = ctx.getImageData(45, 43, 113, 127);
+      filters[filter](region, ...extra, ...args);
+      ctx.putImageData(region, 45, 43);
+      const expected = createHash("sha256")
+        .update(ctx.getImageData(0, 0, width, height).data)
+        .digest("hex");
+      await view[command](...args);
+      assert.equal(digest(view.refs.image), expected);
+      results.push(expected);
+    }
+    canvas.width = 0;
+    assert.equal(run.mock.calls[0].arguments[0].initial, true);
+    assert.equal(run.mock.calls[1].arguments[0].reuse, true);
+    await view.undo();
+    assert.equal(digest(view.refs.image), results[0]);
+    await view.undo();
+    assert.equal(digest(view.refs.image), original);
+    await view.redo();
+    assert.equal(digest(view.refs.image), results[0]);
+  });
+
   it("reuses worker pixels before and after a partial filter without changing its neighbors", async (t) => {
     const item = await open();
     const view = item.view;
