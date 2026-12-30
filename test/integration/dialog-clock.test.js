@@ -33,7 +33,20 @@ describe("Image preview dialog window ownership", () => {
     return renderPreview;
   }
 
-  it("uses the preview document's resize observer and debounce clock", (t) => {
+  it("uses the configured fraction step before assigning the initial value", () => {
+    const dialogs = require("../../lib/dialogs").forDocument(extra.getDocument());
+    const { slider, valueLabel } = dialogs.createSliderControl({
+      label: "Strength",
+      min: 0.1,
+      max: 3,
+      default: 1,
+      step: 0.1,
+    });
+    assert.equal(slider.valueAsNumber, 1);
+    assert.equal(valueLabel.textContent, "1");
+  });
+
+  it("uses the preview document's resize observer and preview clock", (t) => {
     const window = extra.getDOMWindow();
     const resize = t.mock.method(window, "ResizeObserver");
     const timer = t.mock.method(window, "setTimeout");
@@ -41,6 +54,38 @@ describe("Image preview dialog window ownership", () => {
     preview.schedulePreview([3]);
     assert.ok(resize.mock.callCount() > 0);
     assert.ok(timer.mock.callCount() > 0);
+  });
+
+  it("keeps the first deadline through a stream and renders the newest values", (t) => {
+    const window = extra.getDOMWindow();
+    const render = createPreview();
+    preview.renderNow([0]);
+    const callbacks = [];
+    t.mock.method(window, "setTimeout", (callback, delay) => {
+      assert.equal(delay, 60);
+      callbacks.push(callback);
+      return 1; // Allow a later timer to reuse a cancelled handle.
+    });
+    const clear = t.mock.method(window, "clearTimeout", () => {});
+
+    for (let value = 1; value <= 8; value++) preview.schedulePreview([value]);
+    assert.equal(callbacks.length, 1);
+    assert.equal(clear.mock.callCount(), 0);
+    callbacks[0]();
+    assert.deepEqual(render.mock.calls.at(-1).arguments[2], [8]);
+    preview.schedulePreview([9]);
+    preview.refreshSource([10]);
+    assert.equal(clear.mock.callCount(), 1);
+    preview.schedulePreview([11]);
+    preview.schedulePreview([12]);
+    assert.equal(callbacks.length, 3);
+    callbacks[1]();
+    assert.equal(render.mock.callCount(), 3);
+    callbacks[2]();
+    assert.deepEqual(
+      render.mock.calls.map(({ arguments: args }) => args[2]),
+      [[0], [8], [10], [12]],
+    );
   });
 
   it("refits rendered output once per size and consumes pending changes on resize or reload", (t) => {
