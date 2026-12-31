@@ -68,15 +68,19 @@ test("adopts a matching read once and preserves the exact bytes independently of
 
 test("retries a change-time race once and uses only the stable read", async (t) => {
   const bytes = png();
-  const { source, open, opened } = fixture(t, bytes, (stats) => {
+  const { source, stats, open, opened } = fixture(t, bytes, (current) => {
     if (opened.mock.callCount() === 1) {
-      stats.ctimeMs++;
+      current.ctimeMs++;
       bytes[100] = 123;
     }
   });
   const url = await open();
   assert.equal(opened.mock.callCount(), 2);
   assert.deepEqual(Buffer.from(await source.blobs.get(url).arrayBuffer()), bytes);
+  const next = await source.open("next.png", stats, new AbortController().signal, "media");
+  assert.ok(source.remember(url, next));
+  assert.equal(await open(), url, "reversal reuses the verified revision");
+  assert.equal(opened.mock.callCount(), 3);
 });
 
 test("falls back on repeated metadata changes and never retries a replacement", async (t) => {
