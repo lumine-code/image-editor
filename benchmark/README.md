@@ -37,6 +37,8 @@ Wait for the driven process to exit before removing its scratch profile. Unlink 
 
 ## Session and memory audit
 
+See the [measured comparison](session-audit.md) for the reference workloads and limitations.
+
 Replace `--check` with `--stress` in the launch example. Use a fresh driven window for each variant. Garbage collection is forced only for this diagnostic. Run gesture and filter timings separately.
 
 | Flags                                | Workload                                                                                                    |
