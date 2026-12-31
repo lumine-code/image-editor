@@ -141,8 +141,8 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/image-editor/node_modules" "$GITHUB_WORKSPACE/image-editor-original/node_modules"
           mkdir -p ../image-editor-original/test/integration
           cp ../image-editor/test/integration/native-path-ownership.test.js ../image-editor-original/test/integration/
-          # Adapt only the control's registration to the current file-opener
-          # contract; its native path and navigation implementations stay intact.
+          # Adapt the old opener and file:// image transport to current Core.
+          # Leave native path comparison and navigation in the control intact.
           node <<'NODE'
           const fs = require("node:fs");
           const filename = "../image-editor-original/lib/main.js";
@@ -153,6 +153,7 @@ jobs:
           }
           source = source.replace(registration, "registerOriginalFileOpener(");
           source += `
+          paths.encodeFileURL = (file) => lumine.application.getMediaURL(file);
           function registerOriginalFileOpener(open, capabilities) {
             return lumine.workspace.addPathOpener({
               id: "image-editor",
@@ -164,6 +165,16 @@ jobs:
           }
           `;
           fs.writeFileSync(filename, source);
+          const view = "../image-editor-original/lib/view.js";
+          let layout = fs.readFileSync(view, "utf8");
+          for (const [from, to] of [
+            ['$.img({ ref: "image" })', '$.img({ ref: "image", crossOrigin: "anonymous" })'],
+            ["const image = new Image();", 'const image = new Image(); image.crossOrigin = "anonymous";'],
+          ]) {
+            if (layout.split(from).length !== 2) throw new Error("Unexpected historical image view");
+            layout = layout.replace(from, to);
+          }
+          fs.writeFileSync(view, layout);
           NODE
           # Run the identical native assertions against the historical runtime;
           # its unrelated old pane fixtures target a retired Core contract.

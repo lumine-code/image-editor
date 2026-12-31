@@ -22,7 +22,7 @@ function png(width = 4000, extra = "") {
   return bytes;
 }
 
-function fixture(t, bytes) {
+function fixture(t, bytes, beforeStat) {
   const stats = { isFile: () => true, dev: 1, ino: 2, ctimeMs: 3, mtimeMs: 4, size: bytes.length };
   const source = new RasterSource();
   const opened = t.mock.method(fs.promises, "open", async () => {
@@ -33,7 +33,10 @@ function fixture(t, bytes) {
         position += n;
         return { bytesRead: n };
       },
-      stat: async () => ({ ...stats }),
+      stat: async () => {
+        beforeStat?.(stats);
+        return { ...stats };
+      },
       close: async () => {},
     };
   });
@@ -61,6 +64,30 @@ test("adopts a matching read once and preserves the exact bytes independently of
   assert.deepEqual(Buffer.from(await blob.arrayBuffer()), original);
   assert.equal(await open(), "media");
   assert.equal(opened.mock.callCount(), 2);
+});
+
+test("retries a change-time race once and uses only the stable read", async (t) => {
+  const bytes = png();
+  const { source, open, opened } = fixture(t, bytes, (stats) => {
+    if (opened.mock.callCount() === 1) {
+      stats.ctimeMs++;
+      bytes[100] = 123;
+    }
+  });
+  const url = await open();
+  assert.equal(opened.mock.callCount(), 2);
+  assert.deepEqual(Buffer.from(await source.blobs.get(url).arrayBuffer()), bytes);
+});
+
+test("falls back on repeated metadata changes and never retries a replacement", async (t) => {
+  const { open, opened } = fixture(t, png(), (stats) => {
+    if (opened.mock.callCount() <= 2) stats.ctimeMs++;
+    else stats.ino++;
+  });
+  assert.equal(await open(), "media");
+  assert.equal(opened.mock.callCount(), 2);
+  assert.equal(await open(), "media");
+  assert.equal(opened.mock.callCount(), 3);
 });
 
 test("a replacement with the same size and timestamp invalidates read-ahead", async (t) => {
