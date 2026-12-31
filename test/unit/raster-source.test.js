@@ -25,10 +25,12 @@ function png(width = 4000, extra = "") {
 function fixture(t, bytes, beforeStat) {
   const stats = { isFile: () => true, dev: 1, ino: 2, ctimeMs: 3, mtimeMs: 4, size: bytes.length };
   const source = new RasterSource();
+  const payloads = new Set();
   const opened = t.mock.method(fs.promises, "open", async () => {
     let position = 0;
     return {
       async read(target, offset = 0, length = target.length) {
+        if (offset > 0) payloads.add(target);
         const n = bytes.copy(target, offset, position, position + length);
         position += n;
         return { bytesRead: n };
@@ -47,7 +49,7 @@ function fixture(t, bytes, beforeStat) {
   });
   const open = (signal = new AbortController().signal) =>
     source.open("plot.png", { ...stats }, signal, "media");
-  return { source, stats, open, opened };
+  return { source, stats, open, opened, payloads };
 }
 
 test("adopts a matching read once and preserves the exact bytes independently of disk", async (t) => {
@@ -81,6 +83,32 @@ test("retries a change-time race once and uses only the stable read", async (t) 
   assert.ok(source.remember(url, next));
   assert.equal(await open(), url, "reversal reuses the verified revision");
   assert.equal(opened.mock.callCount(), 3);
+});
+
+test("adopts retried read-ahead without opening the same revision a third time", async (t) => {
+  const { source, open, opened, payloads } = fixture(t, png(), (stats) => {
+    if (opened.mock.callCount() === 1) stats.ctimeMs++;
+  });
+  source.prefetch("plot.png");
+  // The fake file resolves all reads in microtasks.
+  await new Promise(setImmediate);
+  assert.equal(opened.mock.callCount(), 2);
+  assert.match(await open(), /^blob:/);
+  assert.equal(opened.mock.callCount(), 2);
+  assert.equal(payloads.size, 1, "both attempts use one compressed buffer");
+});
+
+test("a superseded prefetch never retries or rebases the next request", async (t) => {
+  const { source, open, opened } = fixture(t, png(), (stats) => {
+    if (opened.mock.callCount() === 1) {
+      stats.ctimeMs++;
+      source.prefetch("plot.png");
+    }
+  });
+  source.prefetch("plot.png");
+  await new Promise(setImmediate);
+  assert.match(await open(), /^blob:/);
+  assert.equal(opened.mock.callCount(), 2);
 });
 
 test("falls back on repeated metadata changes and never retries a replacement", async (t) => {
