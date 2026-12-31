@@ -184,6 +184,6 @@ With Metadata available, left-click the image status tile to inspect its file an
 
 ## Contributing
 
-Use the [image interaction benchmark](benchmark/README.md) to check cursor drift, pan distance, frame intervals and full-image filter latency on 4K and 8K fixtures.
+See the [architecture guide](docs/architecture.md) for controller responsibilities and resource ownership across splits. Use the [image interaction benchmark](benchmark/README.md) for zoom, pan and filter timings. Run the separate [session stress test](benchmark/README.md#session-and-memory-audit) to inspect memory after repeated edits and tab closures.
 
 Got ideas to make this package better, found a bug, or want to help add new features? Just drop your thoughts on GitHub. Any feedback is welcome!

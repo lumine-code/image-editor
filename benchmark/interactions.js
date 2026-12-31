@@ -8,7 +8,7 @@ const { createHash } = require("node:crypto");
 const { parseArgs } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
 
-async function install(home, expected) {
+async function install(home, expected, createSession) {
   function check(ok, message) {
     if (!ok) throw new Error(message);
   }
@@ -61,7 +61,7 @@ async function install(home, expected) {
       fixturePath = null;
     }
   }
-  function fixture(width) {
+  function fixture(width, seed = 0) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = (width * 9) / 16;
@@ -71,6 +71,10 @@ async function install(home, expected) {
     ctx.fillStyle = "#fcda71";
     for (let y = 0; y < canvas.height; y += 120)
       for (let x = 0; x < width; x += 120) ctx.fillRect(x + 12, y + 12, 88, 68);
+    if (seed) {
+      ctx.fillStyle = `rgb(${seed & 255}, ${seed >> 8}, 127)`;
+      ctx.fillRect(0, 0, 8, 8);
+    }
     const url = canvas.toDataURL();
     canvas.width = 0;
     return url;
@@ -313,11 +317,13 @@ async function install(home, expected) {
     return { op: "filters", partial, results, historyTailMs, history };
   }
   window.imageBench = {
+    session: createSession?.({ pack, frame, fixture, until, check, focused }),
     open,
     begin,
     finish: () => finish(),
     filters,
     async dispose() {
+      this.session?.closeBatch();
       delete window.imageBench;
       await close();
     },
@@ -352,6 +358,10 @@ async function main() {
       port: { type: "string" },
       package: { type: "string" },
       filters: { type: "boolean" },
+      stress: { type: "boolean" },
+      "retain-items": { type: "boolean" },
+      rounds: { type: "string" },
+      tabs: { type: "string" },
       partial: { type: "boolean" },
       open: { type: "boolean" },
       source: { type: "string" },
@@ -362,6 +372,29 @@ async function main() {
     },
   });
   const port = Number(values.port);
+  const rounds = Number(values.rounds ?? 6);
+  const tabs = Number(values.tabs ?? 12);
+  if (
+    !Number.isInteger(rounds) ||
+    rounds < 1 ||
+    rounds > 100 ||
+    !Number.isInteger(tabs) ||
+    tabs < 2 ||
+    tabs > 32
+  )
+    throw new Error("Use 1–100 rounds and 2–32 tabs");
+  if (!values.stress && (values.rounds || values.tabs || values["retain-items"]))
+    throw new Error("--rounds, --tabs and --retain-items require --stress");
+  if (
+    values.stress &&
+    (values.filters ||
+      values.open ||
+      values.layout ||
+      values.check ||
+      values.source ||
+      values["deep-zoom"])
+  )
+    throw new Error("Run --stress separately from timed workloads");
   if (values.partial && !values.filters) throw new Error("--partial requires --filters");
   if (values.source != null && !["file", "data"].includes(values.source))
     throw new Error("Use --source file or --source data");
@@ -389,13 +422,24 @@ async function main() {
     client.evaluate(`window.imageBench.${name}(...${JSON.stringify(args)})`);
   let installed = false;
   try {
-    const metadata = await client.evaluate(`(${install})(...${JSON.stringify([home, root])})`);
+    const stress = values.stress && require("./stress");
+    const metadata = await client.evaluate(
+      `(${install})(...${JSON.stringify([home, root])}, ${stress ? stress.createSession : "null"})`,
+    );
     installed = true;
     const reverseEvery = values["deep-zoom"] ? 12 : 4;
     console.log(
       JSON.stringify({ ...metadata, reverseEvery, source: hash.digest("hex").slice(0, 16) }),
     );
     const before = cpuSample();
+    if (stress)
+      return await stress.run(
+        client,
+        rounds,
+        tabs,
+        values["8k"] ? 7680 : 3840,
+        !!values["retain-items"],
+      );
     if (values.layout) await client.send("Performance.enable");
     const metrics = async () => {
       const { metrics } = await client.send("Performance.getMetrics");

@@ -35,6 +35,23 @@ Wait for the driven process to exit before removing its scratch profile. Unlink 
 - Use `--filters --partial --8k --source file` to repeat the sequence on a 1024 × 1024 rectangle inside an 8K file. The benchmark checks a pixel inside and another just outside the selection after each edit.
 - `--package <checkout>` verifies a different linked checkout when comparing revisions. The profile must already link to it. Restart the driven window for each revision.
 
+## Session and memory audit
+
+Replace `--check` with `--stress` in the launch example. Use a fresh driven window for each variant. Garbage collection is forced only for this diagnostic. Run gesture and filter timings separately.
+
+| Flags                                | Workload                                                                                                    |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `--stress`                           | Six rounds of 12 temporary images, with one 4K image per round                                              |
+| `--stress --rounds 12 --tabs 16`     | A longer run with more hidden tabs                                                                          |
+| `--stress --8k --rounds 2 --tabs 16` | One 8K image per round with the same smaller fixtures                                                       |
+| `--stress --retain-items`            | Hold references to the closed pane items until the final sample to simulate a consumer keeping its own list |
+
+Each round edits images, switches through the tabs in both directions, cancels a worker operation, edits a shared document across a split, undoes and redoes changes, and closes with a preview and zoom pending. The runner checks the document queue, selection, displayed image, undo position and cleanup. An extra pane item is counted for the split. Counters accumulate across rounds.
+
+The JSON phases are `baseline`, `live`, `closed` and, with retained items, `released`. Each sample follows two frame and garbage collection cycles. Compare closed rounds after warmup. The benchmark tracks individual objects through weak references. A split has two views and one document. Retained handles deliberately keep items and their document objects alive. Inspect their views, images, dialogs, workers and `closedDataUrlChars` separately.
+
+The `nodes`, `jsEventListeners` and `heapBytes` counts cover the entire renderer. Electron reports private process memory in KiB where available. Application caches and the allocator can keep memory after collection. The canvas estimate counts four bytes per idle pixel. Encoded blob storage counts each shared Blob once. These numbers overlap with process memory and do not measure GPU memory. Do not sum them or treat a single process sample as proof of a leak.
+
 ## Reading the results
 
 The first JSON line identifies the renderer, appearance, viewport, idle cadence and a digest of the package's code and styles. Keep the same Core revision and dependencies throughout a comparison. Alternate the two package revisions. Record competing processes and compare the reported system CPU usage. Repeat busy trials on a quieter system.
