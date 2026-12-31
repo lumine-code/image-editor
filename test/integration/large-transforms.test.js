@@ -446,6 +446,7 @@ describe("large image edits", () => {
     await ready(copy);
     const doc = item.document;
     const gate = gateWorker(t);
+    const original = digest(item.view.refs.image);
     const editing = item.view.applyHueShift(180);
     await gate.entered;
     try {
@@ -462,9 +463,13 @@ describe("large image edits", () => {
     assert.deepEqual([...ctx.getImageData(0, 0, 1, 1).data], [...expected]);
     assert.equal(doc.historyManager.length, 2);
     for (const entry of doc.historyManager.history)
-      assert.equal((await doc.historyManager.blobFor(entry)).type, "image/webp");
+      assert.equal((await doc.historyManager.blobFor(entry)).type, "image/png");
+    const edited = digest(copy.view.refs.image);
     await copy.view.undo();
     assert.equal(doc.historyManager.canRedo(), true);
+    assert.equal(digest(copy.view.refs.image), original);
+    await copy.view.redo();
+    assert.equal(digest(copy.view.refs.image), edited);
   });
 
   it("cancels before publication, preserving the old image, selection and viewport", async (t) => {
@@ -514,7 +519,7 @@ describe("large image edits", () => {
     assert.equal(digest(copy.view.refs.image), expected);
     assert.equal(doc.historyManager.length, 2);
     for (const entry of doc.historyManager.history) {
-      assert.equal((await doc.historyManager.blobFor(entry)).type, "image/webp");
+      assert.equal((await doc.historyManager.blobFor(entry)).type, "image/png");
     }
     await copy.view.undo();
     assert.equal(copy.view.refs.image.naturalWidth, width);

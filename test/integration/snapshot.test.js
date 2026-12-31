@@ -80,7 +80,7 @@ describe("shared image snapshots", () => {
   });
 
   for (const compact of [false, true]) {
-    it(`restores modified file pixels with a ${compact ? "compact" : "lossless"} undo frame`, async () => {
+    it(`shares the restored lossless PNG at ${compact ? "reduced" : "normal"} history depth`, async () => {
       const image = await lumine.workspace.open(
         path.join(__dirname, "../../spec", "fixtures/sample.png"),
       );
@@ -99,11 +99,35 @@ describe("shared image snapshots", () => {
       assert.equal(restored.getFileState(), "modified");
       assert.deepEqual(color(restored.view), [0, 255, 0, 255]);
       const frame = restored.document.historyManager.getCurrentState();
-      assert.equal(frame.blob.type, compact ? "image/webp" : "image/png");
+      assert.equal(frame.compact, compact);
+      assert.equal(frame.blob.type, "image/png");
       assert.equal(restored.document.pixelBlob.type, "image/png");
-      assert.equal(restored.document.pixelBlob === frame.blob, !compact);
+      assert.ok(restored.document.pixelBlob === frame.blob, "shares the display PNG");
     });
   }
+
+  it("keeps the original display PNG separate from a legacy WebP history entry", () => {
+    const ImageDocument = require("../../lib/document");
+    const picture = pixels("lime");
+    ImageDocument.restoreState({
+      legacy: {
+        temporary: true,
+        fileState: "modified",
+        pixels: picture.toDataURL("image/png"),
+        history: {
+          index: 0,
+          entries: [{ dataUrl: picture.toDataURL("image/webp", 0.92), compact: true }],
+        },
+      },
+    });
+    const restored = ImageDocument.restore("legacy");
+    try {
+      assert.equal(restored.pixelBlob.type, "image/png");
+      assert.equal(restored.historyManager.getCurrentState().blob.type, "image/webp");
+    } finally {
+      restored.destroy();
+    }
+  });
 
   for (const undo of [false, true]) {
     it(`keeps a pending disk conflict across recovery with ${undo ? "undone" : "unsaved"} edits`, async (t) => {

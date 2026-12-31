@@ -61,6 +61,38 @@ describe("reserving a slot", () => {
   });
 });
 
+describe("lossless history byte budget", () => {
+  it("drops the oldest bytes while retaining an undo even if the latest pair exceeds the budget", () => {
+    const history = new HistoryManager({ maxHistoryBytes: 6 });
+    const original = record(history, LARGE, "abc");
+    const previous = record(history, LARGE, "def");
+    const latest = record(history, LARGE, "12345");
+    assert.ok(original.released);
+    assert.equal(history.length, 2);
+    assert.ok(history.getCurrentState() === latest);
+    assert.ok(history.undo() === previous);
+    assert.equal(history.isModified(), true);
+    assert.ok(history.redo() === latest);
+  });
+
+  it("preserves the current state and redo chain when an earlier encoding finishes late", () => {
+    const history = new HistoryManager({ maxHistoryBytes: 6 });
+    const first = history.beginEntry(VIEW_STATE, LARGE);
+    const previous = record(history, SMALL, "ab");
+    const saved = record(history, LARGE, "cd");
+    history.markSaved(saved);
+    const redo = record(history, LARGE, "ef");
+    history.undo();
+    history.settleEntry(first, blobOf("late"));
+    assert.equal(first.blob, null);
+    assert.ok(history.getCurrentState() === saved);
+    assert.equal(history.isModified(), false);
+    assert.ok(history.redo() === redo);
+    history.undo();
+    assert.ok(history.undo() === previous);
+  });
+});
+
 describe("blobFor", () => {
   it("hands back the blob itself, never a URL over it", async () => {
     // Whoever displays a frame mints its own URL and owns it. The history

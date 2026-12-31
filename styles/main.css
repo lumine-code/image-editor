@@ -212,7 +212,8 @@
       pointer-events: none;
       /* Let events pass through to container for panning */
       -webkit-user-drag: none;
-      image-rendering: -webkit-optimize-contrast;
+      /* Let Chromium filter the full source when fitting fine lines to a pane. */
+      image-rendering: auto;
       backface-visibility: hidden;
     }
 

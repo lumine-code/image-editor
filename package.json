@@ -136,7 +136,7 @@
     },
     "largeImagePixelThreshold": {
       "title": "Large Image Threshold",
-      "description": "Size (in megapixels) above which undo states are stored compressed and fewer of them are kept.",
+      "description": "Above this size in megapixels the editor keeps at most 10 lossless history frames.",
       "type": "number",
       "minimum": 0.25,
       "maximum": 100,

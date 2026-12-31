@@ -625,7 +625,7 @@ describe("image-editor", () => {
       }
     });
 
-    it("encodes twice only when the frame is one it means to compress", async () => {
+    it("keeps a single lossless encoding even with a reduced history depth", async () => {
       const real = HTMLCanvasElement.prototype.toBlob;
       let encodes = 0;
       HTMLCanvasElement.prototype.toBlob = function (...args) {
@@ -642,8 +642,9 @@ describe("image-editor", () => {
         await entry.ready;
 
         assert.equal(entry.compact, true);
-        assert.equal(encodes, 2);
-        assert.equal(entry.blob.type, "image/webp");
+        assert.equal(encodes, 1);
+        assert.equal(entry.blob.type, "image/png");
+        assert.ok(entry.blob === view.editor.document.pixelBlob, "shares the displayed pixels");
       } finally {
         HTMLCanvasElement.prototype.toBlob = real;
       }
@@ -972,7 +973,7 @@ describe("image-editor", () => {
     });
   });
 
-  describe("the compressed undo format", () => {
+  describe("the legacy compressed undo format", () => {
     /** Round-trip a half-transparent canvas and report the alpha that survived. */
     async function alphaAfter(type, quality) {
       const canvas = document.createElement("canvas");

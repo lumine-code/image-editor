@@ -327,16 +327,12 @@ describe("native image pixels and ownership", () => {
     }
   });
 
-  it("cancels a copy waiting for a compact history encode without adding a document owner", async () => {
+  it("cancels a copy waiting for a baseline encode without adding a document owner", async () => {
     const original = await open(canvas(3, 2, "red"));
     original.view.historyManager.largeImagePixels = 1;
-    holdEncodes(3);
-    const editing = original.view.invertColors();
-    await wait(() => pending.length === 2);
-    release(0);
-    release(1);
-    await editing;
-    await wait(() => pending.length === 3);
+    holdEncodes(1);
+    original.view.saveToHistory();
+    await wait(() => pending.length === 1);
     const entry = original.document.historyManager.getCurrentState();
     assert.equal(entry.settled, false);
     const controller = new AbortController();
@@ -344,7 +340,7 @@ describe("native image pixels and ownership", () => {
     controller.abort();
     await assert.rejects(copying);
     assert.equal(original.document.references, 1);
-    release(2);
+    release(0);
     await entry.ready;
     assert.equal(entry.settled, true);
   });

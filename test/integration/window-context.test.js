@@ -296,6 +296,67 @@ describe("image presentation windows", () => {
     assert.ok(Math.abs(view.translateY + v * view.zoom - cy) < 1e-8);
   });
 
+  it("filters small previews and aligns a centered native-resolution image before painting", async () => {
+    const view = image.view;
+    const { image: img, imageContainer } = view.refs;
+    view.element.style.cssText = "position:absolute;width:401px;height:321px;top:0;left:0";
+    imageContainer.style.cssText = "flex:none;width:401px;height:257px";
+    assert.ok(imageContainer.offsetWidth > 0 && imageContainer.offsetHeight > 0);
+    view.disableAutoZoom();
+    view.zoom = 0.25;
+    view.updateTransform({ immediate: true });
+    assert.equal(view.window.getComputedStyle(img).imageRendering, "auto");
+
+    const ratio = view.window.devicePixelRatio;
+    view.zoom = 1 / ratio;
+    view.translateX = -13.5 / ratio;
+    view.translateY = 7.5 / ratio;
+    view.updateTransform({ immediate: true });
+    view.zoomToCenterPoint(1 / ratio, { smooth: true });
+    const aligned = (n) => Math.abs(n * ratio - Math.round(n * ratio)) < 1e-6;
+    // The animation must already target the same grid as its final frame.
+    assert.ok(aligned(view.translateX) && aligned(view.translateY));
+    await conditionPromise(() => !view.transformFrame.pending, "native zoom settled");
+    const matrix = new view.window.DOMMatrix(img.style.transform);
+    assert.ok(Math.abs(matrix.e - view.translateX) < 0.001);
+    assert.ok(Math.abs(matrix.f - view.translateY) < 0.001);
+    assert.ok(Math.abs(matrix.a * ratio - 1) < 0.001);
+    assert.ok(view.refs.image === img, "preserved the decoded image");
+  });
+
+  it("chooses layer promotion by source dimensions and keeps it stable during zoom", () => {
+    const { viewport, refs } = image.view;
+    for (const [width, height, hint] of [
+      [4096, 2048, "transform"],
+      [4095, 2048, ""],
+      [4094, 2048, ""],
+      [4096, 2047, ""],
+      [7680, 4320, "transform"],
+    ]) {
+      viewport.setImageSize(width, height);
+      for (const scale of [0.25, 1, 0.5]) {
+        viewport._renderTransform(0, 0, scale);
+        assert.equal(refs.image.style.willChange, hint);
+      }
+    }
+  });
+
+  it("keeps the original mouse pivot when a wheel pulse lands on native scale", () => {
+    const view = image.view;
+    view.element.style.cssText = "position:absolute;width:401px;height:321px;top:0;left:0";
+    const rect = view.refs.imageContainer.getBoundingClientRect();
+    assert.ok(rect.width > 0 && rect.height > 0);
+    const native = 1 / view.window.devicePixelRatio;
+    view.disableAutoZoom();
+    view.zoom = native * 2;
+    view.translateX = 0;
+    view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    view.zoomToMousePosition(native, { clientX: rect.left + 101, clientY: rect.top + 77 });
+    assert.ok(Math.abs(view.translateX - 50.5) < 1e-6);
+    assert.ok(Math.abs(view.translateY - 38.5) < 1e-6);
+  });
+
   it("fits resized image bounds before paint, without waiting for another animation frame", async () => {
     lumine.config.set("image-editor.autoZoomLimit", false);
     const view = image.view;

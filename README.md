@@ -37,7 +37,7 @@ For static PNGs of at least 16 megapixels and JPEGs of at least 512 KiB, the edi
 
 After a successful navigation step, the active view can read one neighboring file in the same direction. For quick reversals the editor also keeps the previous file's URL for up to three seconds. Both paths check the file revision again before use.
 
-Large images normally use compressed WebP history. For images of at least 16 megapixels, a lossless PNG up to 1 MiB can be shared with history when it comes from the editor's canvas or a simple static PNG without extra metadata. The compact history depth still applies.
+New undo and redo frames share the lossless display PNG. Large images keep up to ten frames. When encoded history exceeds 256 MiB per document, the editor drops older frames while keeping the current image, the last undo and any redo steps. Previously saved WebP history remains readable.
 
 ![Inspect a plotted waveform in the image editor.](.github/demo.png)
 
