@@ -186,14 +186,16 @@ describe("image-editor folder list", () => {
 
   it("destroys the folder picker with its image view", async () => {
     await showList();
-    const host = view.fileListView.selectListHost;
+    const picker = view.fileListView;
+    const host = picker.selectListHost;
     const file = item.file;
 
     item.destroy();
     await file.closed;
 
     assert.equal(host.isDestroyed(), true);
-    assert.deepEqual(view.fileListView.rows, []);
+    assert.deepEqual(picker.rows, []);
+    assert.equal(view.fileListView, null, "the closed view released its picker");
   });
 
   it("explains why an image without a disk path cannot browse a folder", (t) => {

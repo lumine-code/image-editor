@@ -63,6 +63,106 @@ describe("image editor operation queue", () => {
     return ready(await main.openFromDataUrl(sample().toDataURL(), title));
   }
 
+  it("releases a cancelled command before shared pixels arrive", async () => {
+    const view = await openSample();
+    const queue = view.editor.document.operationQueue;
+    const decode = Promise.withResolvers();
+    view.edits.trackPixelSync(decode.promise);
+    try {
+      const selecting = view.selectAll();
+      assert.equal(queue.cancel(), true);
+      await conditionPromise(() => !queue.running, "cancel while waiting for pixels");
+      await selecting;
+      assert.equal(view.selectionVisible, false);
+    } finally {
+      decode.resolve();
+    }
+    await view.selectAll();
+    assert.equal(view.selectionVisible, true);
+  });
+
+  it("retires a superseded navigation while the shared queue is still busy", async () => {
+    const { view, filePath } = await openFileSample();
+    const work = Promise.withResolvers();
+    const busy = view.runImageOperation("Hold", () => work.promise);
+    const controller = new AbortController();
+    try {
+      const previous = view.loadImageFromNavigation(filePath);
+      const next = view.loadImageFromNavigation(filePath, { signal: controller.signal });
+      assert.equal(await previous, false);
+      controller.abort();
+      assert.equal(await next, false);
+      assert.equal(view.editor.document.operationQueue.running.label, "Hold");
+    } finally {
+      work.resolve();
+      await busy;
+    }
+  });
+
+  it("releases closed trees and temporary source bytes only after their last owner closes", async () => {
+    const first = await openSample();
+    const item = first.editor;
+    const root = lumine.views.getView(item);
+    const model = item.document;
+    const copy = await item.copy();
+    await lumine.workspace.open(copy, { split: "right" });
+    const second = await ready(copy);
+    const url = item.getDataUrl();
+    assert.ok(url?.length > 0);
+    item.destroy();
+    assert.equal(item.editorView, null);
+    assert.equal(item.view, undefined);
+    assert.equal(copy.getDataUrl(), url);
+    assert.equal(model.destroyed, false);
+    await conditionPromise(() => !root.hasChildNodes(), "released closed tab DOM");
+    second.showBrightnessContrastDialog();
+    second.zoomIn();
+    copy.destroy();
+    assert.equal(model.destroyed, true);
+    assert.equal(model._dataUrl, null);
+    assert.equal(model.pixelSource, null);
+    assert.equal(second.activeDialogs.size, 0);
+    assert.equal(second.transformFrame.pending, false);
+    assert.equal(second.canvasPool.size, 0);
+    assert.equal(second.sources.current, null);
+    assert.ok(!document.querySelector(".image-editor-dialog-backdrop"));
+  });
+
+  it("evicts only idle canvases on hide and preserves the presented image on return", async () => {
+    const view = await openSample("Retained pixels");
+    const pane = lumine.workspace.paneForItem(view.editor);
+    view.element.style.cssText = "position:absolute;top:0;left:0;width:400px;height:300px";
+    await conditionPromise(() => view.refs.imageContainer.offsetHeight > 0, "visible image");
+    await view.invertColors();
+    await view.selectAll();
+    view.disableAutoZoom();
+    view.zoom = 2;
+    view.translateX = -17;
+    view.translateY = 29;
+    view.updateTransform({ immediate: true });
+    const before = view.capturePaneViewState();
+    const displayed = view.refs.image;
+    const url = displayed.src;
+    const held = view.getPooledCanvas(60, 40);
+    const idle = view.getPooledCanvas(100, 50);
+    view.returnCanvasToPool(idle);
+    assert.ok(view.canvasPool.size > 0);
+    await openSample("Cover");
+    await conditionPromise(() => view.canvasPool.size === 0, "hidden canvas eviction");
+    assert.equal(idle.width, 0);
+    assert.equal(held.width, 60);
+    pane.activateItem(view.editor);
+    await conditionPromise(() => view.refs.imageContainer.offsetHeight > 0, "restored image");
+    view.returnCanvasToPool(held);
+    assert.equal(held.width, 0, "late return cannot refill a retired pool");
+    assert.ok(view.refs.image === displayed, "reused the image element");
+    assert.equal(displayed.src, url);
+    assert.deepEqual(view.capturePaneViewState(), before);
+    assert.equal(view.historyManager.canUndo(), true);
+    await view.undo();
+    assert.equal(view.historyManager.canRedo(), true);
+  });
+
   async function openFileSample() {
     directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "image-operation-queue-"));
     const filePath = path.join(directory, "sample.png");

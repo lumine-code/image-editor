@@ -91,6 +91,26 @@ describe("displayed image readiness", () => {
     return view;
   }
 
+  it("applies the configured history limits to a new document in the same pane", async () => {
+    const view = await openFile();
+    const first = view.historyManager;
+    const size = lumine.config.get("image-editor.maxHistorySize");
+    const pixels = lumine.config.get("image-editor.largeImagePixelThreshold");
+    try {
+      lumine.config.set("image-editor.maxHistorySize", 17);
+      lumine.config.set("image-editor.largeImagePixelThreshold", 3);
+      const pathToImage = path.join(pack.path, "spec/fixtures/other.png");
+      assert.equal(await view.loadImageFromNavigation(pathToImage), true);
+      assert.ok(item.view === view, "kept the same view");
+      assert.ok(view.historyManager !== first, "changed the backing document");
+      assert.equal(view.historyManager.maxHistorySize, 17);
+      assert.equal(view.historyManager.largeImagePixels, 3_000_000);
+    } finally {
+      lumine.config.set("image-editor.maxHistorySize", size);
+      lumine.config.set("image-editor.largeImagePixelThreshold", pixels);
+    }
+  });
+
   it("uses the asynchronous file size on first presentation without statting again in the view", async (t) => {
     const fs = require("node:fs");
     const file = path.join(pack.path, "spec/fixtures/sample.png");
