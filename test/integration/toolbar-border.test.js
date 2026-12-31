@@ -92,6 +92,17 @@ describe("image controls at the top pane boundary", () => {
       assert.equal(getComputedStyle(loadingSpinner, "::after").opacity, "0");
       delay.finish();
       assert.equal(getComputedStyle(loadingSpinner, "::after").opacity, "1");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const rotation = loadingSpinner
+          .getAnimations({ subtree: true })
+          .find((animation) => animation.animationName === "spinner-rotate");
+        assert.ok(rotation);
+        assert.equal(rotation.effect.getTiming().delay, 120);
+        operationCancelButton.focus();
+        const style = getComputedStyle(loadingSpinner, "::after");
+        assert.equal(style.visibility, "hidden");
+        assert.equal(style.animationPlayState, "running, paused");
+      }
       assert.equal(zoomInput.getBoundingClientRect().left, left);
       operationCancelButton.click();
       assert.equal(item.document.operationQueue.running.signal.aborted, true);

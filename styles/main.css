@@ -141,12 +141,14 @@
         /* Keep the slot and the cancel control available immediately. */
         animation:
           image-editor-spinner-delay 120ms,
-          spinner-rotate 0.8s linear infinite;
+          spinner-rotate 0.8s linear 120ms infinite;
         pointer-events: none;
       }
 
       &.operation-cancellable:is(:hover, :focus-within)::after {
         visibility: hidden;
+        /* Finish the reveal delay while the cancel button covers the spinner. */
+        animation-play-state: running, paused;
       }
 
       .operation-cancel-button {
