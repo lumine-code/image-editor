@@ -47,7 +47,16 @@ describe("Image transient UI across presentation windows", () => {
     const view = image.view;
     const sourceTimer = t.mock.method(window, "setTimeout");
     const cancel = t.mock.method(window, "clearTimeout");
+    const overlay = view.refs.boundaryOverlay;
+    assert.equal(overlay.childElementCount, 0);
     view.showBoundaryOverlay("left");
+    const icon = overlay.querySelector('svg[aria-hidden="true"]');
+    assert.equal(
+      icon.querySelector("path").getAttribute("d"),
+      lumine.icons.getSvgData("move-down").d,
+    );
+    view.showBoundaryOverlay("left");
+    assert.ok(overlay.firstElementChild === icon, "repeat flashes reuse the same drawing");
     const callback = sourceTimer.mock.calls.at(-1).arguments[0];
     const handle = sourceTimer.mock.calls.at(-1).result;
     await lumine.workspace.movePaneItem(image, {
@@ -57,6 +66,10 @@ describe("Image transient UI across presentation windows", () => {
     const timer = t.mock.method(extra.getDOMWindow(), "setTimeout");
     view.showBoundaryOverlay("right");
     assert.ok(timer.mock.callCount() > 0);
+    assert.equal(overlay.childElementCount, 1);
+    const path = overlay.querySelector('svg[aria-hidden="true"] path');
+    assert.ok(path.ownerDocument === extra.getDocument(), "the destination owns the new arrow");
+    assert.equal(path.getAttribute("d"), lumine.icons.getSvgData("move-up").d);
     callback();
     assert.equal(view.refs.boundaryOverlay.classList.contains("active"), true);
   });

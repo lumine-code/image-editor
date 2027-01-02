@@ -75,8 +75,10 @@ describe("image controls at the top pane boundary", () => {
       ],
     );
     assert.deepEqual(
-      buttons.map((button) => button.textContent),
-      ["<<", "<", ">", ">>", "-", "+", "↶", "↷"],
+      buttons.map((button) => button.querySelector("svg path").getAttribute("d")),
+      ["first", "previous", "next", "last", "minus", "plus", "undo", "redo"].map(
+        (name) => lumine.icons.getSvgData(name).d,
+      ),
     );
     for (const button of buttons) {
       assert.equal(getComputedStyle(button).borderWidth, "0px");
@@ -168,6 +170,16 @@ describe("image controls at the top pane boundary", () => {
       assert.equal(style.paddingBottom, referenceStyle.paddingBottom);
       assert.equal(style.lineHeight, referenceStyle.lineHeight);
       assert.equal(style.fontSize, referenceStyle.fontSize);
+      if (button.matches("button")) {
+        const svg = button.querySelector('svg[aria-hidden="true"]');
+        const rect = svg.getBoundingClientRect();
+        assert.equal(rect.width, 16);
+        assert.equal(rect.height, 16);
+        assert.equal(getComputedStyle(svg).pointerEvents, "none");
+        assert.equal(getComputedStyle(svg).stroke, style.color);
+        assert.equal(getComputedStyle(svg).fill, "none");
+        assert.equal(button.textContent, "");
+      }
     }
     assert.equal(getComputedStyle(buttons[0]).borderTopLeftRadius, "0px");
     assert.equal(
@@ -196,6 +208,11 @@ describe("image controls at the top pane boundary", () => {
     const operation = view.runImageOperation("Wait for image", () => gate.promise);
     try {
       assert.equal(operationCancelButton.hidden, false);
+      const cancel = operationCancelButton.querySelector('svg[aria-hidden="true"] path');
+      assert.equal(cancel.getAttribute("d"), lumine.icons.getSvgData("clear").d);
+      assert.equal(view.refs.operationQueueBadge.getAttribute("aria-hidden"), "true");
+      assert.equal(view.element.querySelector(".image-frame").getAttribute("aria-hidden"), "true");
+      assert.ok(loadingSpinner.querySelector('.operation-queue-status[role="status"]'));
       const delay = loadingSpinner
         .getAnimations({ subtree: true })
         .find((animation) => animation.animationName === "image-editor-spinner-delay");

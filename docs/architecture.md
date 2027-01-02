@@ -27,7 +27,7 @@ An `ImageDocument` owns the current pixels, history, file state, operation queue
 
 ## Resource lifetime
 
-The view owns one group of navigation, history and zoom controls. Breadcrumbs borrows that group for the active tab. When the tab is covered, the group stays hidden in the view with its current button order. On return, Breadcrumbs can reclaim it synchronously. If the bar is unavailable, the observer on the view root restores the floating layout before paint. Moving the view to another window releases that observer.
+The view owns one group of navigation, history and zoom controls. Etch renders the buttons and their built-in SVG icons together. Breadcrumbs borrows that group for the active tab. Both layouts keep the same buttons, icons and fields. When the tab is covered, the group stays hidden in the view with its current button order. On return, Breadcrumbs can reclaim it synchronously. If the bar is unavailable, the observer on the view root restores the floating layout before paint. Moving the view to another window releases that observer.
 
 Permanent DOM listeners use the view's abort signal. A drag owns its own window listeners. Moving a pane cancels transient controls and resumes pending rendering against the new window. When a tab loses its layout, the view releases idle canvases and speculative reads. It keeps its displayed pixels, viewport and selection.
 

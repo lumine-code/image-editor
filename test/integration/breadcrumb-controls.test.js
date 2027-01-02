@@ -57,11 +57,14 @@ describe("Image Editor breadcrumb controls", () => {
       "an older host without the icon factory leaves the toolbar on the image",
     );
     assert.ok(group?.contains(zoomInput), "the local toolbar works without Breadcrumbs");
-    assert.equal(group.querySelectorAll("svg").length, 0);
+    const icon = zoomInButton.querySelector("svg.breadcrumbs-control-icon");
+    assert.ok(icon, "the toolbar uses the shared icon without Breadcrumbs");
+    assert.equal(group.querySelectorAll("button > svg").length, 8);
+    assert.equal(icon.getBoundingClientRect().width, 16);
+    assert.equal(icon.querySelector("path").getAttribute("d"), lumine.icons.getSvgData("plus").d);
     await lumine.packages.activatePackage("breadcrumbs");
     const first = controls(item);
-    const icon = zoomInButton.querySelector("svg.breadcrumbs-control-icon");
-    assert.ok(icon, "the toolbar uses the shared icon");
+    assert.ok(zoomInButton.querySelector("svg") === icon, "the icon moved with the button");
     assert.ok(first.contains(group), "the original fields moved into the bar");
     assert.ok(imageControls.contains(operationCancelButton), "cancellation stays in the view");
     assert.ok(!imageControls.querySelector(".image-controls-group"), "no duplicate group");
@@ -75,8 +78,8 @@ describe("Image Editor breadcrumb controls", () => {
     assert.ok(menu.closed && !first.isConnected, "hiding the bar retired the menu and wrapper");
     assert.ok(imageControls.contains(group), "the controls returned to the image");
     assert.ok(group.querySelector("button.btn"), "restored overlay buttons");
-    assert.equal(icon.getBoundingClientRect().width, 0);
-    assert.ok(zoomInButton.querySelector("span").offsetWidth > 0, "the local caption is visible");
+    assert.equal(icon.getBoundingClientRect().width, 16);
+    assert.equal(zoomInButton.textContent, "");
     assert.ok(
       item.view.refs.imagePosition.nextElementSibling === zoomInput.parentNode,
       "original order",
@@ -321,6 +324,7 @@ describe("Image Editor breadcrumb controls", () => {
     await lumine.packages.activatePackage("breadcrumbs");
     const item = await openImage();
     const original = controls(item);
+    const icon = item.view.refs.zoomInButton.querySelector("svg");
     const extra = await lumine.workspace.detachPane(paneFor(item));
     const detached = controls(item);
     const field = item.view.refs.zoomInput;
@@ -329,11 +333,19 @@ describe("Image Editor breadcrumb controls", () => {
       "the detached pane owns the field",
     );
     assert.ok(field.ownerDocument === extra.getDOMWindow().document, "the field moved windows");
+    assert.ok(
+      detached.contains(icon) && icon.ownerDocument === field.ownerDocument,
+      "the icon moved windows",
+    );
     enter(field, "175");
     assert.equal(item.view.zoom, 1.75);
     await lumine.workspace.attachWindow(extra);
     assert.ok(!detached.isConnected && controls(item).contains(field), "the field returned");
     assert.ok(field.ownerDocument === document, "the restored control belongs to the main window");
+    assert.ok(
+      controls(item).contains(icon) && icon.ownerDocument === document,
+      "the original icon returned",
+    );
     enter(field, "125");
     assert.equal(item.view.zoom, 1.25);
   });
