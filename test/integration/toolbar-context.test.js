@@ -455,13 +455,13 @@ describe("image toolbar context events", () => {
     await conditionPromise(() => view.renderedTransform?.zoom === 1);
     const zoom = t.mock.method(view, "zoomToCenterPoint");
     assert.equal(wheel(button, -40).defaultPrevented, true);
-    assert.ok(Math.abs(view.zoom - Math.exp(0.08)) < 0.5 * 10 ** -10);
+    assert.ok(Math.abs(view.zoom - 1.2 ** 0.4) < 0.5 * 10 ** -10);
     assert.deepEqual(zoom.mock.calls.at(-1).arguments[1], { smooth: true });
     assert.equal(view.auto, false);
     wheel(button, 40);
     assert.ok(Math.abs(view.zoom - 1) < 0.5 * 10 ** -10);
     wheel(button, -0.25);
-    const expected = Math.exp(0.0005);
+    const expected = 1.2 ** 0.0025;
     assert.ok(Math.abs(view.zoom - expected) < 0.5 * 10 ** -10);
     await conditionPromise(() => view.renderedTransform?.zoom === view.zoom);
     assert.ok(Math.abs(view.renderedTransform.zoom - expected) < 0.5 * 10 ** -10);
@@ -470,14 +470,12 @@ describe("image toolbar context events", () => {
   it("normalizes line and page wheel deltas over the scale", () => {
     const view = item.view;
     const button = view.refs.zoomToFitButton;
-    const height = view.refs.imageContainer.clientHeight;
-    assert.ok(height > 0);
     view.resetZoom();
     wheel(button, -2, { deltaMode: WheelEvent.DOM_DELTA_LINE });
-    assert.ok(Math.abs(view.zoom - Math.exp(0.064)) < 0.5 * 10 ** -10);
+    assert.equal(view.zoom, 1.2);
     view.resetZoom();
     wheel(button, 0.25, { deltaMode: WheelEvent.DOM_DELTA_PAGE });
-    assert.ok(Math.abs(view.zoom - Math.exp(-height * 0.25 * 0.002)) < 0.5 * 10 ** -10);
+    assert.equal(view.zoom, 1 / 1.2);
   });
 
   it("keeps scale wheel zoom independent of navigation settings, modifiers and focus", (t) => {
@@ -495,7 +493,7 @@ describe("image toolbar context events", () => {
           view.resetZoom();
           view.element.focus();
           assert.equal(wheel(button, -30, options).defaultPrevented, true);
-          assert.ok(Math.abs(view.zoom - Math.exp(0.06)) < 0.5 * 10 ** -10);
+          assert.ok(Math.abs(view.zoom - 1.2 ** 0.3) < 0.5 * 10 ** -10);
           assert.equal(document.activeElement, view.element);
         }
       }

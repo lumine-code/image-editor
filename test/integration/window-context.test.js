@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { Disposable } = require("lumine");
+const { Disposable, ZoomMotion } = require("lumine");
 
 describe("image presentation windows", () => {
   let image;
@@ -140,18 +140,32 @@ describe("image presentation windows", () => {
     t.mock.method(owner.performance, "now", () => time);
     t.mock.method(owner, "requestAnimationFrame", (callback) => frames.push(callback));
     t.mock.method(owner, "cancelAnimationFrame", () => {});
+    const container = view.refs.imageContainer;
+    const ctrlKey = lumine.config.get("image-editor.switchZoomAndNavigation");
     for (let i = 0; i < 10; i++) {
-      view.zoomIn();
+      const event = new owner.WheelEvent("wheel", {
+        deltaY: -10,
+        clientX: 120,
+        clientY: 72,
+        ctrlKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      container.dispatchEvent(event);
+      assert.ok(event.defaultPrevented);
+      assert.ok(view.transformMotion instanceof ZoomMotion);
+      assert.equal(view.transformMotion.endTime, time + ZoomMotion.duration);
       assert.equal(frames.length, 1);
       const before = view.renderedTransform.zoom;
       frames.shift()(time - 1);
       if (i > 0) assert.ok(view.renderedTransform.zoom > before);
       time += 8;
     }
-    frames.shift()(time + 112);
+    assert.ok(Math.abs(view.zoom - 1.2) < 1e-12, "Ten short pulses give one notch");
+    frames.shift()(view.transformMotion.endTime);
     assert.equal(view.renderedTransform.zoom, view.zoom);
     assert.equal(view.transformFrame.pending, false);
-    time += 140;
+    time += ZoomMotion.duration + 20;
     view.zoomIn();
     frames.shift()(time + 8);
     assert.notEqual(view.renderedTransform.zoom, view.zoom);
@@ -164,6 +178,54 @@ describe("image presentation windows", () => {
     frames.shift()(time);
     assert.equal(view.renderedTransform.zoom, view.zoom);
     assert.equal(view.transformFrame.pending, false);
+  });
+
+  it("coalesces opposite wheel pulses before paint and interrupts a pan at its displayed position", (t) => {
+    const view = image.view;
+    const owner = view.window;
+    mockMotion(t, owner);
+    view.element.style.cssText = "position:absolute;width:700px;height:500px";
+    view.disableAutoZoom();
+    view.zoom = 1;
+    view.translateX = view.translateY = 0;
+    view.updateTransform({ immediate: true });
+    const frames = [];
+    let now = 120;
+    t.mock.method(owner.performance, "now", () => now);
+    t.mock.method(owner, "requestAnimationFrame", (fn) => frames.push(fn));
+    t.mock.method(owner, "cancelAnimationFrame", () => {});
+    const container = view.refs.imageContainer;
+    const ctrlKey = lumine.config.get("image-editor.switchZoomAndNavigation");
+    for (const deltaY of [-100, 100]) {
+      container.dispatchEvent(
+        new owner.WheelEvent("wheel", {
+          clientX: 120,
+          clientY: 72,
+          deltaY,
+          ctrlKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      now += 2;
+    }
+    assert.equal(frames.length, 1);
+    frames.shift()(now);
+    assert.deepEqual(view.renderedTransform, { translateX: 0, translateY: 0, zoom: 1 });
+    assert.ok(!view.transformFrame.pending);
+
+    // A pure pan changes both the target and the displayed offset at constant scale.
+    view.scrollRight();
+    const target = view.translateX;
+    frames.shift()(now + ZoomMotion.duration / 2);
+    const shown = view.renderedTransform;
+    assert.ok(target < shown.translateX && shown.translateX < 0);
+    assert.equal(shown.zoom, 1);
+    view.interruptSmoothTransform();
+    frames.shift()(now + ZoomMotion.duration);
+    assert.equal(view.translateX, shown.translateX);
+    assert.ok(view.renderedTransform === shown);
+    assert.ok(!view.transformFrame.pending);
   });
 
   it("keeps the pixel under a moving zoom pivot through reversals and a switch to reduced motion", async (t) => {
