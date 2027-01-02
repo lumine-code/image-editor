@@ -76,8 +76,8 @@ describe("image controls at the top pane boundary", () => {
     );
     assert.deepEqual(
       buttons.map((button) => button.querySelector("svg path").getAttribute("d")),
-      ["first", "previous", "next", "last", "minus", "plus", "undo", "redo"].map(
-        (name) => lumine.icons.getSvgData(name).d,
+      ["first", "previous", "next", "last", "minus", "add", "undo", "redo"].map(
+        (name) => lumine.icons.getData(name).d,
       ),
     );
     for (const button of buttons) {
@@ -209,7 +209,7 @@ describe("image controls at the top pane boundary", () => {
     try {
       assert.equal(operationCancelButton.hidden, false);
       const cancel = operationCancelButton.querySelector('svg[aria-hidden="true"] path');
-      assert.equal(cancel.getAttribute("d"), lumine.icons.getSvgData("clear").d);
+      assert.equal(cancel.getAttribute("d"), lumine.icons.getData("clear").d);
       assert.equal(view.refs.operationQueueBadge.getAttribute("aria-hidden"), "true");
       assert.equal(view.element.querySelector(".image-frame").getAttribute("aria-hidden"), "true");
       assert.ok(loadingSpinner.querySelector('.operation-queue-status[role="status"]'));

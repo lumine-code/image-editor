@@ -61,7 +61,7 @@ describe("Image Editor breadcrumb controls", () => {
     assert.ok(icon, "the toolbar uses the shared icon without Breadcrumbs");
     assert.equal(group.querySelectorAll("button > svg").length, 8);
     assert.equal(icon.getBoundingClientRect().width, 16);
-    assert.equal(icon.querySelector("path").getAttribute("d"), lumine.icons.getSvgData("plus").d);
+    assert.equal(icon.querySelector("path").getAttribute("d"), lumine.icons.getData("add").d);
     await lumine.packages.activatePackage("breadcrumbs");
     const first = controls(item);
     assert.ok(zoomInButton.querySelector("svg") === icon, "the icon moved with the button");
