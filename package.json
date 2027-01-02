@@ -41,6 +41,11 @@
     "format:check": "prettier --check ."
   },
   "providedServices": {
+    "breadcrumbs.controls": {
+      "versions": {
+        "1.0.0": "provideBreadcrumbsControls"
+      }
+    },
     "image-editor": {
       "versions": {
         "1.0.0": "provideImageEditor"
@@ -178,6 +183,7 @@
     }
   },
   "specPackages": [
+    "breadcrumbs",
     "tree-view",
     "launcher",
     "open-external"

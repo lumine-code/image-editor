@@ -622,7 +622,7 @@ describe("image-editor tree directory navigation", () => {
     const input = view.refs.imagePositionInput;
     const count = view.refs.imagePositionCount;
     await conditionPromise(() => input.value === "101", "initial folder position");
-    const width = input.style.width;
+    const width = input.getBoundingClientRect().width;
     const countText = count.firstChild;
     const refresh = t.mock.method(view, "refreshImagePosition");
     const [watcher] = service.watchers;
@@ -636,7 +636,7 @@ describe("image-editor tree directory navigation", () => {
       assert.ok(document.activeElement === input, "Keep focus on the image number");
       assert.equal(input.disabled, false);
       assert.equal(input.value, "83");
-      assert.equal(input.style.width, width);
+      assert.equal(input.getBoundingClientRect().width, width);
       assert.equal(count.textContent, "/ 120");
       assert.ok(count.firstChild === countText, "Keep the existing total");
     };

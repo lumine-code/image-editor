@@ -21,9 +21,122 @@ describe("image controls at the top pane boundary", () => {
   afterEach(async () => {
     item?.destroy();
     theme?.dispose();
+    await lumine.packages.deactivatePackage("breadcrumbs");
     await lumine.packages.deactivatePackage("image-editor");
     await lumine.fileWatchClient.settlePendingTeardown();
     item = theme = null;
+  });
+
+  it("uses the percentage text to distinguish automatic zoom and fit modes", async () => {
+    await lumine.packages.activatePackage("breadcrumbs");
+    item.view.element.style.cssText = "position:absolute;width:420px;height:340px";
+    const { zoomInput, imagePositionInput } = item.view.refs;
+    const zoomStyle = getComputedStyle(item.view.refs.zoomToFitButton);
+    const colors = new Set();
+    for (const preset of [
+      { mode: "auto" },
+      { mode: "fit-image" },
+      { mode: "fit-width" },
+      { scale: 1.25 },
+    ]) {
+      item.view.setZoomPreset(preset);
+      assert.equal(item.view.refs.zoomToFitButton.dataset.zoomMode, preset.mode);
+      assert.equal(zoomStyle.boxShadow, "none");
+      assert.equal(zoomStyle.backgroundColor, "rgba(0, 0, 0, 0)");
+      colors.add(getComputedStyle(zoomInput).color);
+    }
+    assert.equal(colors.size, 4);
+    assert.equal(getComputedStyle(zoomInput).color, getComputedStyle(imagePositionInput).color);
+  });
+
+  it("keeps the counter and zoom field visible in narrow breadcrumb bars", async () => {
+    await lumine.packages.activatePackage("breadcrumbs");
+    const pane = lumine.workspace.paneForItem(item);
+    const bar = pane.getElement().querySelector(":scope > .breadcrumbs");
+    const controls = bar.querySelector(".image-editor-breadcrumb-controls");
+    const { imagePositionInput, imagePositionCount, zoomInput, prevImageButton, nextImageButton } =
+      item.view.refs;
+    const buttons = [...controls.querySelectorAll("button")];
+    assert.deepEqual(
+      [...controls.querySelectorAll("button, input")].map((node) =>
+        node.getAttribute("aria-label"),
+      ),
+      [
+        "First image",
+        "Previous image",
+        "Image number",
+        "Next image",
+        "Last image",
+        "Zoom out",
+        "Zoom percentage",
+        "Zoom in",
+        "Undo",
+        "Redo",
+      ],
+    );
+    assert.deepEqual(
+      buttons.map((button) => button.textContent),
+      ["<<", "<", ">", ">>", "-", "+", "↶", "↷"],
+    );
+    for (const button of buttons) {
+      assert.equal(getComputedStyle(button).borderWidth, "0px");
+      assert.equal(getComputedStyle(button).backgroundImage, "none");
+      const svg = button.querySelector("svg");
+      assert.equal(svg.getAttribute("aria-hidden"), "true");
+      assert.equal(svg.getBoundingClientRect().width, 16);
+      const bounds = svg.querySelector("path").getBBox();
+      assert.equal(bounds.y + bounds.height / 2, 8);
+    }
+    const listing = { currentIndex: 5, files: new Array(12) };
+    item.view.browser.updateImagePosition(listing);
+    const left = nextImageButton.getBoundingClientRect().left;
+    for (const value of ["6", "9", "10", "12"]) {
+      imagePositionInput.value = value;
+      const field = imagePositionInput.parentElement.getBoundingClientRect();
+      const start = imagePositionInput.getBoundingClientRect().left;
+      const end = imagePositionCount.getBoundingClientRect().right;
+      assert.ok(Math.abs(start - field.left - (field.right - end)) < 1, value);
+      assert.equal(nextImageButton.getBoundingClientRect().left, left);
+    }
+    item.view.browser.updateImagePosition({ currentIndex: 4320, files: new Array(9876) });
+    assert.equal(imagePositionInput.value, "4321");
+    assert.equal(imagePositionCount.textContent, "/ 9876");
+    bar.style.setProperty("--ui-font-size", "12px");
+    bar.style.setProperty("--ui-unit", "12px");
+    for (const [width, count] of [
+      [640, 8],
+      [372, 6],
+      [320, 4],
+      [240, 2],
+      [200, 2],
+      [170, 2],
+      [640, 8],
+    ]) {
+      bar.style.width = `${width}px`;
+      const visible = buttons.filter((button) => button.offsetWidth > 0);
+      assert.equal(visible.length, count, `button count at ${width}px`);
+      assert.ok(visible.includes(prevImageButton) && visible.includes(nextImageButton));
+      assert.ok(
+        visible.every((button) => button.offsetWidth >= 20),
+        "buttons stay usable",
+      );
+      assert.equal(imagePositionCount.offsetWidth > 0, width >= 240);
+      assert.ok(
+        imagePositionInput.scrollWidth <= imagePositionInput.clientWidth,
+        `all digits at ${width}px`,
+      );
+      assert.ok(controls.scrollWidth <= controls.clientWidth, `no overflow at ${width}px`);
+      const bounds = bar.getBoundingClientRect();
+      const center = bounds.top + bar.clientHeight / 2;
+      assert.ok(controls.getBoundingClientRect().left > bounds.left, "room for the path");
+      for (const element of [imagePositionInput, zoomInput, ...visible]) {
+        const rect = element.getBoundingClientRect();
+        assert.ok(Math.abs(rect.top + rect.height / 2 - center) < 0.5, `centered at ${width}px`);
+        assert.ok(rect.width > 0 && rect.height > 0, "controls are visible");
+        assert.ok(rect.left >= bounds.left && rect.right <= bounds.right, "no horizontal clipping");
+        assert.ok(rect.top >= bounds.top && rect.bottom <= bounds.bottom, "no vertical clipping");
+      }
+    }
   });
 
   it("shares the pane separator without changing ordinary themed button borders or metrics", () => {

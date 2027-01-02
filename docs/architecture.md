@@ -27,6 +27,8 @@ An `ImageDocument` owns the current pixels, history, file state, operation queue
 
 ## Resource lifetime
 
+The view owns one group of navigation, history and zoom controls. Breadcrumbs borrows that group for the active tab. When the tab is covered, the group stays hidden in the view with its current button order. On return, Breadcrumbs can reclaim it synchronously. If the bar is unavailable, the observer on the view root restores the floating layout before paint. Moving the view to another window releases that observer.
+
 Permanent DOM listeners use the view's abort signal. A drag owns its own window listeners. Moving a pane cancels transient controls and resumes pending rendering against the new window. When a tab loses its layout, the view releases idle canvases and speculative reads. It keeps its displayed pixels, viewport and selection.
 
 Closing a pane retires its observers, callbacks and owned URLs. A closed item cannot recreate its view. The last document owner releases the worker, source data, snapshot and history. Tests cover a surviving split separately because its accepted edits must still finish.

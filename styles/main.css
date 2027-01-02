@@ -1,3 +1,128 @@
+.image-editor .image-controls-group {
+  --zoom-button-background: var(--button-background-color);
+  --zoom-button-hover-background: var(--button-background-color-hover);
+
+  .zoom-to-fit-button {
+    min-width: 5em;
+    justify-content: center;
+
+    &[data-zoom-mode="fit-image"] {
+      --zoom-mode-color: var(--ui-site-color-2);
+    }
+
+    &[data-zoom-mode="fit-width"] {
+      --zoom-mode-color: var(--ui-site-color-3);
+    }
+
+    &:is([data-zoom-mode="fit-image"], [data-zoom-mode="fit-width"]) {
+      --button-background-color: color-mix(
+        in srgb,
+        var(--zoom-mode-color) 35%,
+        var(--zoom-button-background)
+      );
+      --button-background-color-hover: color-mix(
+        in srgb,
+        var(--zoom-mode-color) 35%,
+        var(--zoom-button-hover-background)
+      );
+    }
+  }
+
+  .image-position-field,
+  .zoom-to-fit-button {
+    display: flex;
+    align-items: center;
+    gap: 0.35em;
+  }
+
+  .image-position-input,
+  .image-zoom-input {
+    min-width: 2ch;
+    padding: 0;
+    border: none;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    text-align: center;
+  }
+
+  .image-position-input {
+    &::-webkit-inner-spin-button,
+    &::-webkit-outer-spin-button {
+      appearance: none;
+      margin: 0;
+    }
+  }
+
+  .image-zoom-input {
+    width: 6.5ch;
+  }
+
+  .image-position-count {
+    color: var(--text-color-subtle);
+    font: inherit;
+  }
+}
+
+.image-controls-group .btn > svg {
+  display: none;
+}
+
+.image-editor .image-position-input {
+  width: calc(var(--breadcrumbs-digits, 2ch) + 1ch);
+}
+
+.image-editor-breadcrumb-controls {
+  container: image-editor-tools / inline-size;
+  width: 27em;
+  min-width: 0;
+  font-size: var(--ui-font-size);
+}
+
+.image-editor-breadcrumb-controls .image-controls-group {
+  width: 100%;
+}
+
+.image-editor-breadcrumb-controls button > span {
+  display: none;
+}
+
+@container image-editor-tools (width < 26em) {
+  .image-controls-group button:is([data-action="first-image"], [data-action="last-image"]) {
+    display: none;
+  }
+}
+
+@container image-editor-tools (width < 22em) {
+  .image-controls-group button:is([data-action="undo"], [data-action="redo"]) {
+    display: none;
+  }
+}
+
+@container image-editor-tools (width < 18em) {
+  .image-controls-group button:is([data-action="zoom-out"], [data-action="zoom-in"]) {
+    display: none;
+  }
+
+  .image-editor-breadcrumb-controls .zoom-to-fit-button {
+    margin-inline-start: 6px;
+  }
+}
+
+@container image-editor-tools (width < 14em) {
+  .image-editor-breadcrumb-controls button {
+    width: 20px;
+  }
+
+  .image-editor-breadcrumb-controls .image-position-field {
+    width: calc(var(--breadcrumbs-digits, 2ch) + 1em);
+  }
+
+  .image-position-count {
+    display: none;
+  }
+}
+
 .image-editor {
   --spacing: calc(var(--ui-spacing) / 2);
 
@@ -10,8 +135,6 @@
   /* Image Controls ------------------- */
 
   .image-controls {
-    --zoom-button-background: var(--button-background-color);
-    --zoom-button-hover-background: var(--button-background-color-hover);
     position: absolute;
     top: 0;
     left: 0;
@@ -38,6 +161,10 @@
       background-color: var(--tool-panel-background-color);
       border-radius: 0 0 var(--ui-border-radius) var(--ui-border-radius);
 
+      &[hidden] {
+        display: none;
+      }
+
       > .btn {
         border-top-width: 0;
         font-variant-numeric: tabular-nums;
@@ -54,67 +181,6 @@
       .btn:last-child {
         border-top-right-radius: 0;
       }
-    }
-
-    .zoom-to-fit-button {
-      min-width: 5em;
-      justify-content: center;
-
-      &[data-zoom-mode="fit-image"] {
-        --zoom-mode-color: var(--ui-site-color-2);
-      }
-
-      &[data-zoom-mode="fit-width"] {
-        --zoom-mode-color: var(--ui-site-color-3);
-      }
-
-      &:is([data-zoom-mode="fit-image"], [data-zoom-mode="fit-width"]) {
-        --button-background-color: color-mix(
-          in srgb,
-          var(--zoom-mode-color) 35%,
-          var(--zoom-button-background)
-        );
-        --button-background-color-hover: color-mix(
-          in srgb,
-          var(--zoom-mode-color) 35%,
-          var(--zoom-button-hover-background)
-        );
-      }
-    }
-
-    .image-position-field,
-    .zoom-to-fit-button {
-      display: flex;
-      align-items: center;
-      gap: 0.35em;
-    }
-
-    .image-position-input,
-    .image-zoom-input {
-      min-width: 2ch;
-      padding: 0;
-      border: none;
-      color: inherit;
-      background: transparent;
-      font: inherit;
-      text-align: center;
-    }
-
-    .image-position-input {
-      &::-webkit-inner-spin-button,
-      &::-webkit-outer-spin-button {
-        appearance: none;
-        margin: 0;
-      }
-    }
-
-    .image-zoom-input {
-      width: 6.5ch;
-    }
-
-    .image-position-count {
-      color: var(--text-color-subtle);
-      font: inherit;
     }
 
     .loading-spinner-right {
