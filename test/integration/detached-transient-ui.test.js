@@ -51,7 +51,10 @@ describe("Image transient UI across presentation windows", () => {
     assert.equal(overlay.childElementCount, 0);
     view.showBoundaryOverlay("left");
     const icon = overlay.querySelector('svg[aria-hidden="true"]');
-    assert.equal(icon.querySelector("path").getAttribute("d"), lumine.icons.getData("to-bottom").d);
+    assert.equal(
+      icon.querySelector("path").getAttribute("d"),
+      lumine.icons.getData("move-down", { set: "svg" }).d,
+    );
     view.showBoundaryOverlay("left");
     assert.ok(overlay.firstElementChild === icon, "repeat flashes reuse the same drawing");
     const callback = sourceTimer.mock.calls.at(-1).arguments[0];
@@ -66,7 +69,7 @@ describe("Image transient UI across presentation windows", () => {
     assert.equal(overlay.childElementCount, 1);
     const path = overlay.querySelector('svg[aria-hidden="true"] path');
     assert.ok(path.ownerDocument === extra.getDocument(), "the destination owns the new arrow");
-    assert.equal(path.getAttribute("d"), lumine.icons.getData("to-top").d);
+    assert.equal(path.getAttribute("d"), lumine.icons.getData("move-up", { set: "svg" }).d);
     callback();
     assert.equal(view.refs.boundaryOverlay.classList.contains("active"), true);
   });
